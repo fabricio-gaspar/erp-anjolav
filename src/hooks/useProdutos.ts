@@ -92,7 +92,9 @@ export function useProdutos(options: UseProdutosOptions = {}) {
       toast.success("Produto criado com sucesso!");
     },
     onError: (error) => {
-      toast.error("Erro ao criar produto: " + error.message);
+      toast.error("code" in error && error.code === "23505" && error.message.includes("produtos_tenant_codigo_unique")
+        ? "Este código já está em uso nesta empresa. Escolha outro código."
+        : "Erro ao criar produto: " + error.message);
     },
   });
 
@@ -123,7 +125,9 @@ export function useProdutos(options: UseProdutosOptions = {}) {
       toast.success("Produto atualizado com sucesso!");
     },
     onError: (error) => {
-      toast.error("Erro ao atualizar produto: " + error.message);
+      toast.error("code" in error && error.code === "23505" && error.message.includes("produtos_tenant_codigo_unique")
+        ? "Este código já está em uso nesta empresa. Escolha outro código."
+        : "Erro ao atualizar produto: " + error.message);
     },
   });
 

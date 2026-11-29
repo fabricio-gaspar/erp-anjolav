@@ -8,30 +8,7 @@
 }
 .admin-settings > section:first-child { border-bottom: 0; padding-bottom: 0; }
 .admin-settings [role="tabpanel"][hidden] { display: none; }
-.admin-settings .settings-areas {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  align-items: stretch;
-  width: 100%; height: auto;
-  padding: 4px; gap: 4px;
-  background: var(--settings-paper);
-  border: 1px solid var(--settings-line);
-  border-radius: 12px;
-}
-.admin-settings .settings-area {
-  position: relative; display: flex; align-items: center; justify-content: center;
-  min-width: 0; gap: 8px; min-height: 48px; padding: 8px 8px;
-  border: 1px solid transparent; border-radius: 8px;
-  white-space: normal; line-height: 1.2; font-size: 13px;
-  color: hsl(var(--muted-foreground)); background: transparent; box-shadow: none;
-}
-.settings-area svg, .settings-module svg { flex-shrink: 0; width: 16px; height: 16px; }
-.admin-settings .settings-area:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
-.admin-settings .settings-area[data-state=active] {
-  border-color: hsl(var(--primary) / .28); background: var(--settings-soft);
-  color: hsl(var(--foreground)); font-weight: 700;
-}
-.admin-settings .settings-area[data-state=active] svg { color: hsl(var(--primary)); }
+.settings-module svg { flex-shrink: 0; width: 16px; height: 16px; }
 .admin-settings .settings-area-panel { margin-top: 12px; min-width: 0; }
 .admin-settings .settings-modules {
   display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-start; gap: 4px 8px;
@@ -80,11 +57,7 @@
 .settings-print-grid label { color: hsl(var(--foreground)); }
 .settings-print-grid h3 { font-size: 14px; }
 
-@container (max-width: 880px) {
-  .admin-settings .settings-area { min-height: 40px; justify-content: flex-start; }
-}
 @container (max-width: 650px) {
-  .admin-settings .settings-areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-identity, .admin-settings .settings-print-grid:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .admin-settings .settings-modules { padding-inline: 0; gap: 2px; }
   .admin-settings .settings-area-panel { margin-top: 8px; }
@@ -93,7 +66,6 @@
   .settings-module-panel input, .settings-module-panel select { max-width: 100%; min-width: 0; }
 }
 @container (max-width: 430px) {
-  .admin-settings .settings-area { justify-content: flex-start; gap: 4px; min-height: 38px; font-size: 12px; text-align: left; padding: 4px 8px; }
   .admin-settings .settings-module { padding-inline: 8px; font-size: 12px; min-height: 40px; }
   .settings-module svg { width: 14px; height: 14px; }
   .settings-print-grid .grid-cols-3, .settings-print-grid .grid-cols-2 { grid-template-columns: minmax(0, 1fr); }

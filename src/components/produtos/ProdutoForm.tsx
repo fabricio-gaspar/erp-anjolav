@@ -75,10 +75,11 @@ export function ProdutoForm({
             <Input
               id="product-code"
               className="mt-1 font-mono"
-              placeholder="EX: LAV001"
+              placeholder="Gerado automaticamente"
               value={formData.codigo}
               onChange={(e) => onChange({ codigo: e.target.value.toUpperCase() })}
             />
+            <p className="mt-1 text-xs text-muted-foreground">Deixe em branco para gerar o próximo código.</p>
           </div>
 
           <div className="md:col-span-2">
