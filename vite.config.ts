@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath, URL } from "node:url";
@@ -6,12 +6,50 @@ import { fileURLToPath, URL } from "node:url";
 const E2E_SUPABASE_URL = "http://127.0.0.1:54321";
 const E2E_PUBLISHABLE_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.fixture-signature";
-const DEFAULT_SUPABASE_URL = "https://uomhckyqghkcnctbdwvp.supabase.co";
-// Esta chave é publicável e só é usada no browser; o isolamento permanece no RLS.
-const DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3SkU_CqfAx5Rhy97GAdPw_j1ey1CQ-";
+const PRODUCTION_PROJECT_REF = "uomhckyqghkcnctbdwvp";
+
+function resolveSupabase(mode: string) {
+  if (mode === "e2e") {
+    return { url: E2E_SUPABASE_URL, key: E2E_PUBLISHABLE_KEY };
+  }
+  const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
+  const appEnv = env.VITE_APP_ENV;
+  const ref = env.VITE_SUPABASE_PROJECT_ID?.trim();
+  const url = env.VITE_SUPABASE_URL?.trim();
+  const key = env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
+  if (!ref || !url || !key) {
+    throw new Error("Configure explicitamente VITE_SUPABASE_PROJECT_ID, VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY; não há fallback para produção.");
+  }
+  if (appEnv !== "development" && appEnv !== "production") {
+    throw new Error("VITE_APP_ENV deve ser development ou production.");
+  }
+  if (mode !== "production" && appEnv === "production") {
+    throw new Error("Um build ou servidor de desenvolvimento não pode usar produção.");
+  }
+  const expectedUrl = `https://${ref}.supabase.co`;
+  const local = ref === "local" && /^http:\/\/(127\.0\.0\.1|localhost):54321\/?$/.test(url);
+  if (url.replace(/\/$/, "") !== expectedUrl && !local) {
+    throw new Error("URL Supabase incompatível com o projeto configurado.");
+  }
+  if (appEnv === "production" && (ref !== PRODUCTION_PROJECT_REF || mode !== "production")) {
+    throw new Error("Build de produção exige o projeto oficial e modo production.");
+  }
+  if (appEnv === "development" && ref === PRODUCTION_PROJECT_REF) {
+    throw new Error("Conexão ao banco de produção bloqueada no desenvolvimento.");
+  }
+  if (mode === "production" && appEnv !== "production") {
+    throw new Error("Use npm run build:dev para publicar desenvolvimento.");
+  }
+  if (key.startsWith("sb_secret_")) {
+    throw new Error("Chave secreta não pode ser usada no frontend.");
+  }
+  return { url, key };
+}
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+  const target = resolveSupabase(mode);
+  return {
   server: {
     host: "::",
     port: 8080,
@@ -122,18 +160,9 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
-  define:
-    mode === "e2e"
-      ? {
-          "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(E2E_SUPABASE_URL),
-          "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY": JSON.stringify(E2E_PUBLISHABLE_KEY),
-        }
-      : {
-          "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(
-            process.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL,
-          ),
-          "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY": JSON.stringify(
-            process.env.VITE_SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-          ),
-        },
-}));
+  define: {
+    "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(target.url),
+    "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY": JSON.stringify(target.key),
+  },
+  };
+});

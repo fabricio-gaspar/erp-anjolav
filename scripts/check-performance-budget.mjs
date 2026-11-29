@@ -8,7 +8,7 @@ import process from "node:process";
 import { assert, projectPath } from "./local-checks.mjs";
 
 const build = spawnSync(process.execPath, [
-  projectPath("node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner",
+  projectPath("node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner", "--mode", "e2e",
 ], { cwd: projectPath(), stdio: "inherit" });
 if (build.error) throw build.error;
 assert(build.status === 0, `Build local falhou (código ${build.status})`);
