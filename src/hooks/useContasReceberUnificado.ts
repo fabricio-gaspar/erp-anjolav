@@ -9,10 +9,15 @@ import {
   type ReceivableStatusFilter,
 } from "@/lib/financialAccountDirectory";
 
+import { readDueSummary, type DueSummary } from "@/lib/overviewSummary";
+
 export type OrigemReceita = Exclude<ReceivableOriginFilter, "todos">;
 
 export interface ContaReceberUnificada {
   id: string;
+  fatura_id?: string | null;
+  rol_id?: string | null;
+  origem_operacao?: string | null;
   origem: OrigemReceita;
   cliente_id: string | null;
   cliente_nome: string | null;
@@ -36,6 +41,7 @@ export interface UseContasReceberOptions {
   origem: ReceivableOriginFilter;
   status: ReceivableStatusFilter;
   enabled?: boolean;
+  area?: "central" | "residencial" | "industrial";
 }
 
 export interface ContasReceberDirectorySummary {
@@ -44,6 +50,7 @@ export interface ContasReceberDirectorySummary {
   quantidade_recebida: number;
   valor_aberto: number;
   valor_recebido: number;
+  prazos?: DueSummary;
 }
 
 export interface ContasReceberDirectoryPage {
@@ -76,9 +83,9 @@ function readReceivableDirectoryResult(
     throw new Error("O diretório de contas a receber retornou um resultado inválido");
   }
   const result = value as Record<string, unknown>;
-  const summary = result.summary && typeof result.summary === "object" && !Array.isArray(result.summary)
+  const summary: Record<string, unknown> = result.summary && typeof result.summary === "object" && !Array.isArray(result.summary)
     ? result.summary as Record<string, unknown>
-    : EMPTY_SUMMARY;
+    : { ...EMPTY_SUMMARY };
   return {
     items: Array.isArray(result.items) ? result.items as ContaReceberUnificada[] : [],
     total: readNumber(result.total),
@@ -90,6 +97,7 @@ function readReceivableDirectoryResult(
       quantidade_recebida: readNumber(summary.quantidade_recebida),
       valor_aberto: readNumber(summary.valor_aberto),
       valor_recebido: readNumber(summary.valor_recebido),
+      prazos: readDueSummary({ atrasado: summary.atrasado, hoje: summary.hoje, proximo: summary.proximo }),
     },
   };
 }
@@ -103,9 +111,11 @@ export function useContasReceberUnificado({
   origem,
   status,
   enabled = true,
+  area,
 }: UseContasReceberOptions) {
   const { activeTenant, session } = useAuth();
   const { activeArea } = useWorkspace();
+  const scope = area ?? activeArea;
   const safePage = Number.isSafeInteger(page) && page > 0 ? page : 1;
   const safePageSize = Math.min(Math.max(Math.trunc(pageSize), 1), 100);
   const safeSearch = sanitizeFinancialAccountSearch(search);
@@ -115,7 +125,7 @@ export function useContasReceberUnificado({
       "accounts-receivable-directory",
       session?.user.id,
       activeTenant?.id,
-      activeArea,
+      scope,
       safePage,
       safePageSize,
       safeSearch,
@@ -129,7 +139,8 @@ export function useContasReceberUnificado({
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar contas a receber");
       }
-      const { data, error } = await supabase.rpc("consultar_diretorio_contas_receber", {
+      const { data, error } = await supabase.rpc("consultar_diretorio_contas_receber_v2", {
+        _area: scope,
         _busca: safeSearch || null,
         _data_fim: dataFim ?? null,
         _data_inicio: dataInicio ?? null,
@@ -141,6 +152,5 @@ export function useContasReceberUnificado({
       if (error) throw error;
       return readReceivableDirectoryResult(data, safePage, safePageSize);
     },
-    placeholderData: previous => previous,
   });
 }

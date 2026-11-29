@@ -6,6 +6,11 @@ export const LISTA_DIA_TIPOS_RELATORIO = [
   "passadoria",
   "extrato",
   "coleta",
+  "abertos",
+  "producao",
+  "prontos",
+  "delivery_previsto",
+  "delivery_realizado",
 ] as const;
 
 export type ListaDiaTipoRelatorio = typeof LISTA_DIA_TIPOS_RELATORIO[number];
@@ -30,11 +35,43 @@ export interface ListaDiaFiltros {
   situacao: ListaDiaSituacao;
   numeroRol: string;
   clienteId: string;
+  etapa?: string;
+  pagamento?: string;
+  buscaCliente?: string;
+  entregaInicio?: string;
+  entregaFim?: string;
+  deliverySituacao?: "todos" | "entregue" | "para_entregar";
 }
 
 export interface ListaDiaItemOrigem {
   quantidade: number | null;
   quantidade_entregue?: number | null;
+  produto?: { unidade: string | null } | null;
+}
+
+export type QuantidadesPorUnidade = Record<string, number>;
+
+export function unidadeDoItem(unidade?: string | null): string {
+  const normalizada = (unidade ?? "").trim().toLocaleLowerCase("pt-BR");
+  if (["pç", "pc", "peca", "peça", "peças"].includes(normalizada)) return "peça";
+  if (["un", "unidade", "unidades"].includes(normalizada)) return "unidade";
+  if (["kg", "quilo", "kilo"].includes(normalizada)) return "kg";
+  if (["metro", "metros", "mt", "m", "m²", "m2"].includes(normalizada)) return "m²";
+  return normalizada || "unidade não informada";
+}
+
+function somarQuantidades(destino: QuantidadesPorUnidade, origem: QuantidadesPorUnidade) {
+  for (const [unidade, quantidade] of Object.entries(origem)) {
+    destino[unidade] = (destino[unidade] ?? 0) + quantidade;
+  }
+}
+
+export function formatarQuantidades(quantidades: QuantidadesPorUnidade): string {
+  const partes = Object.entries(quantidades).filter(([, valor]) => valor > 0).sort(([a], [b]) => a.localeCompare(b, "pt-BR"));
+  return partes.map(([unidade, valor]) => {
+    const nome = unidade === "peça" && valor !== 1 ? "peças" : unidade === "unidade" && valor !== 1 ? "unidades" : unidade;
+    return `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 4 }).format(valor)} ${nome}`;
+  }).join(" · ") || "—";
 }
 
 export interface ListaDiaRolOrigem {
@@ -47,6 +84,11 @@ export interface ListaDiaRolOrigem {
   data_previsao_entrega: string | null;
   valor_total: number | null;
   valor_pago: number | null;
+  atendente_id?: string | null;
+  atendente_nome?: string | null;
+  data_entrega?: string | null;
+  entrega_modalidade?: string | null;
+  endereco_atendimento_snapshot?: unknown;
   cliente: {
     id: string;
     razao_social: string | null;
@@ -69,8 +111,15 @@ export interface ListaDiaRol {
   dataPrevisao: string | null;
   totalPecas: number;
   pecasAbertas: number;
+  quantidades: QuantidadesPorUnidade;
+  quantidadesAbertas: QuantidadesPorUnidade;
   valorTotal: number;
   valorAberto: number;
+  valorPago: number;
+  atendenteNome: string | null;
+  dataEntrega: string | null;
+  modalidade: string | null;
+  endereco: string | null;
 }
 
 export interface ListaDiaGrupo {
@@ -79,6 +128,8 @@ export interface ListaDiaGrupo {
   rols: ListaDiaRol[];
   totalPecas: number;
   pecasAbertas: number;
+  quantidades: QuantidadesPorUnidade;
+  quantidadesAbertas: QuantidadesPorUnidade;
   valorTotal: number;
   valorAberto: number;
 }
@@ -87,6 +138,8 @@ export interface ListaDiaTotais {
   rols: number;
   pecas: number;
   pecasAbertas: number;
+  quantidades: QuantidadesPorUnidade;
+  quantidadesAbertas: QuantidadesPorUnidade;
   valorTotal: number;
   valorAberto: number;
 }
@@ -99,6 +152,11 @@ export const LISTA_DIA_TITULOS: Record<ListaDiaTipoRelatorio, string> = {
   passadoria: "ROLs para passadoria",
   extrato: "Extrato do cliente",
   coleta: "ROLs a coletar",
+  abertos: "ROLs não entregues",
+  producao: "Produção por prazo",
+  prontos: "ROLs prontos",
+  delivery_previsto: "Entregas previstas",
+  delivery_realizado: "Entregas realizadas",
 };
 
 function numeric(value: number | null | undefined): number {
@@ -123,11 +181,25 @@ export function criarLinhaListaDia(rol: ListaDiaRolOrigem): ListaDiaRol {
     Math.max(numeric(item.quantidade), 0),
   ));
   const finalizado = rol.status === "entregue" || rol.status_logistica === "entregue";
+  const quantidades: QuantidadesPorUnidade = {};
+  const quantidadesAbertas: QuantidadesPorUnidade = {};
+  for (const item of itens) {
+    const unidade = unidadeDoItem(item.produto?.unidade);
+    const quantidade = Math.max(numeric(item.quantidade), 0);
+    const entregue = Math.min(Math.max(numeric(item.quantidade_entregue), 0), quantidade);
+    somarQuantidades(quantidades, { [unidade]: quantidade });
+    somarQuantidades(quantidadesAbertas, { [unidade]: finalizado ? 0 : quantidade - entregue });
+  }
   const valorTotal = Math.max(numeric(rol.valor_total), 0);
   const valorAberto = Math.max(valorTotal - Math.max(numeric(rol.valor_pago), 0), 0);
   const clienteNome = rol.cliente?.nome_fantasia?.trim()
     || rol.cliente?.razao_social?.trim()
     || "Cliente não informado";
+  const endereco = rol.endereco_atendimento_snapshot && typeof rol.endereco_atendimento_snapshot === "object" && !Array.isArray(rol.endereco_atendimento_snapshot)
+    ? rol.endereco_atendimento_snapshot as Record<string, unknown>
+    : null;
+  const enderecoFormatado = endereco && [endereco.logradouro, endereco.numero, endereco.bairro, endereco.cidade, endereco.uf]
+    .filter((parte) => typeof parte === "string" && parte.trim()).join(", ");
 
   return {
     id: rol.id,
@@ -142,8 +214,15 @@ export function criarLinhaListaDia(rol: ListaDiaRolOrigem): ListaDiaRol {
     dataPrevisao: rol.data_previsao_entrega,
     totalPecas,
     pecasAbertas: finalizado ? 0 : Math.max(totalPecas - pecasEntregues, 0),
+    quantidades,
+    quantidadesAbertas,
     valorTotal,
     valorAberto,
+    valorPago: Math.max(numeric(rol.valor_pago), 0),
+    atendenteNome: rol.atendente_nome ?? null,
+    dataEntrega: rol.data_entrega ?? null,
+    modalidade: rol.entrega_modalidade ?? null,
+    endereco: enderecoFormatado || null,
   };
 }
 
@@ -163,10 +242,18 @@ export function correspondeSituacaoListaDia(rol: ListaDiaRol, situacao: ListaDia
 }
 
 export function calcularTotaisListaDia(rols: readonly ListaDiaRol[]): ListaDiaTotais {
+  const quantidades: QuantidadesPorUnidade = {};
+  const quantidadesAbertas: QuantidadesPorUnidade = {};
+  for (const rol of rols) {
+    somarQuantidades(quantidades, rol.quantidades);
+    somarQuantidades(quantidadesAbertas, rol.quantidadesAbertas);
+  }
   return {
     rols: rols.length,
     pecas: sum(rols, (rol) => rol.totalPecas),
     pecasAbertas: sum(rols, (rol) => rol.pecasAbertas),
+    quantidades,
+    quantidadesAbertas,
     valorTotal: sum(rols, (rol) => rol.valorTotal),
     valorAberto: sum(rols, (rol) => rol.valorAberto),
   };
@@ -192,12 +279,16 @@ export function agruparListaDia(
       rols: [],
       totalPecas: 0,
       pecasAbertas: 0,
+      quantidades: {},
+      quantidadesAbertas: {},
       valorTotal: 0,
       valorAberto: 0,
     };
     grupo.rols.push(rol);
     grupo.totalPecas += rol.totalPecas;
     grupo.pecasAbertas += rol.pecasAbertas;
+    somarQuantidades(grupo.quantidades, rol.quantidades);
+    somarQuantidades(grupo.quantidadesAbertas, rol.quantidadesAbertas);
     grupo.valorTotal += rol.valorTotal;
     grupo.valorAberto += rol.valorAberto;
     grupos.set(chave, grupo);
@@ -212,5 +303,5 @@ export function agruparListaDia(
 }
 
 export function usaPeriodoDePrevisao(tipoRelatorio: ListaDiaTipoRelatorio): boolean {
-  return ["previsao", "entrega", "passadoria", "coleta"].includes(tipoRelatorio);
+  return ["previsao", "entrega", "passadoria", "coleta", "producao", "delivery_previsto"].includes(tipoRelatorio);
 }

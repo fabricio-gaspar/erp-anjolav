@@ -358,23 +358,28 @@ export function ProductionQueueWorkspace({
         </div>
         {operations.isLoading ? (
           <p className="text-sm text-muted-foreground">Carregando histórico...</p>
+        ) : operations.isError ? (
+          <div role="alert" className="text-sm text-destructive">
+            Não foi possível carregar o histórico de produção.
+            <Button variant="link" onClick={() => void operations.refetch()}>Tentar novamente</Button>
+          </div>
         ) : !operations.data?.length ? (
           <p className="text-sm text-muted-foreground">Nenhuma operação registrada.</p>
         ) : (
           <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {operations.data.slice(0, 6).map((operation) => (
+            {operations.data.map((operation) => (
               <div key={operation.id} className="rounded-xl border bg-muted/20 p-3 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium">
-                    {operation.tipo === "OCORRENCIA" ? "Ocorrência" : operation.lote?.numero_lote || "Avanço individual"}
+                    {operation.ocorrencia ? "Ocorrência" : "Registro de etapa"}
                   </span>
-                  <Badge variant="outline">{operation.ordens_servico_ids.length} ROL</Badge>
+                  <Badge variant="outline">ROL {operation.ordem.numero}</Badge>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {productionStageLabels[operation.etapa_anterior as ProductionStage] || operation.etapa_anterior}
                   {operation.etapa_nova ? ` → ${productionStageLabels[operation.etapa_nova as ProductionStage] || operation.etapa_nova}` : ""}
                 </p>
-                {operation.ocorrencia && <p className="mt-2 line-clamp-2 text-xs">{operation.ocorrencia}</p>}
+                {operation.observacoes && <p className="mt-2 line-clamp-2 text-xs">{operation.observacoes}</p>}
                 <p className="mt-2 text-[11px] text-muted-foreground">
                   {format(parseISO(operation.created_at), "dd/MM HH:mm", { locale: ptBR })}
                   {operation.funcionario?.nome ? ` · ${operation.funcionario.nome}` : ""}

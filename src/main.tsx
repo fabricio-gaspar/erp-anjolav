@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
 import "./styles/pdv-dialogs.css";
+import "./styles/consulta-rol.css";
 import "./styles/responsive-system.css";
+import "./styles/admin-panel.css";
 import { bootstrapOfflineQueryCache } from "@/lib/offlineQueryCache";
 import { queryClient } from "@/lib/queryClient";
 

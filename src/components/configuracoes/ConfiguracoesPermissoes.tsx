@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,14 +44,14 @@ const MODULOS: ModuloConfig[] = [
   { key: 'clientes', nome: 'Clientes', descricao: 'Cadastro e gestão de clientes', icon: Users, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-100', categoria: 'OPERACIONAL' },
   { key: 'ordens', nome: 'ROLs', descricao: 'Gerenciamento de ROLs', icon: ClipboardList, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-100', categoria: 'OPERACIONAL' },
   { key: 'producao', nome: 'Produção', descricao: 'Fluxo operacional Kanban', icon: Factory, iconColor: 'text-pink-600', iconBg: 'bg-pink-100', categoria: 'OPERACIONAL' },
-  { key: 'agenda', nome: 'Agenda', descricao: 'Calendário de retiradas e entregas', icon: Calendar, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-100', categoria: 'OPERACIONAL' },
-  { key: 'produtos', nome: 'Catálogo', descricao: 'Acesso ao cadastro de produtos e serviços', icon: Package, iconColor: 'text-violet-600', iconBg: 'bg-violet-100', categoria: 'OPERACIONAL' },
+  { key: 'agenda', nome: 'Agenda e Delivery', descricao: 'Agendamentos de coleta e entrega e acompanhamento de entregas', icon: Calendar, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-100', categoria: 'OPERACIONAL' },
+  { key: 'produtos', nome: 'Catálogo e Suprimentos', descricao: 'Produtos e serviços, insumos, compras e fornecedores', icon: Package, iconColor: 'text-violet-600', iconBg: 'bg-violet-100', categoria: 'OPERACIONAL' },
   { key: 'faturamento', nome: 'Faturamento', descricao: 'Emissão de notas e cobranças', icon: FileText, iconColor: 'text-amber-600', iconBg: 'bg-amber-100', categoria: 'FINANCEIRO' },
   { key: 'caixa', nome: 'Caixa PDV', descricao: 'Controle de caixa e movimentações', icon: DollarSign, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-100', categoria: 'FINANCEIRO' },
   { key: 'contas_receber', nome: 'Contas a Receber', descricao: 'Gestão de recebimentos', icon: CreditCard, iconColor: 'text-blue-600', iconBg: 'bg-blue-100', categoria: 'FINANCEIRO' },
   { key: 'contas_pagar', nome: 'Contas a Pagar', descricao: 'Gestão de pagamentos', icon: Truck, iconColor: 'text-rose-600', iconBg: 'bg-rose-100', categoria: 'FINANCEIRO' },
   { key: 'relatorios', nome: 'Relatórios', descricao: 'Relatórios gerenciais', icon: BarChart3, iconColor: 'text-indigo-600', iconBg: 'bg-indigo-100', categoria: 'RELATÓRIOS' },
-  { key: 'configuracoes', nome: 'Configurações', descricao: 'Configurações do sistema', icon: Settings, iconColor: 'text-slate-600', iconBg: 'bg-slate-100', categoria: 'CONFIGURAÇÕES' },
+  { key: 'configuracoes', nome: 'Administração', descricao: 'Configurações e gestão de acessos exigem perfil de administrador', icon: Settings, iconColor: 'text-slate-600', iconBg: 'bg-slate-100', categoria: 'CONFIGURAÇÕES' },
 ];
 
 const getAvatarColor = (cargo: string) => {
@@ -179,9 +180,9 @@ export function ConfiguracoesPermissoes() {
   }
 
   return (
-    <Card className="p-6">
+    <Card className="p-3 sm:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-violet-100 flex items-center justify-center">
             <Shield className="w-5 h-5 text-violet-600" />
@@ -202,10 +203,19 @@ export function ConfiguracoesPermissoes() {
         </Button>
       </div>
 
-      {/* Main content */}
-      <div className="grid grid-cols-12 gap-6">
-        {/* Left panel - Module list */}
-        <div className="col-span-4">
+      <div className="grid gap-4 lg:grid-cols-12 lg:gap-6">
+        <div className="space-y-2 lg:hidden">
+          <Label htmlFor="access-module">Módulo</Label>
+          <select id="access-module" value={selectedModulo} onChange={event => setSelectedModulo(event.target.value)}
+            className="min-h-10 w-full rounded-md border border-input bg-background px-3 text-foreground">
+            {Object.entries(modulosByCategoria).map(([category, modules]) => (
+              <optgroup key={category} label={category}>
+                {modules.map(module => <option key={module.key} value={module.key}>{module.nome}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        <div className="hidden min-w-0 lg:col-span-4 lg:block">
           {/* Compact mode toggle */}
           <div className="flex items-center justify-between mb-3">
             <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
@@ -253,7 +263,7 @@ export function ConfiguracoesPermissoes() {
                         key={modulo.key}
                         onClick={() => setSelectedModulo(modulo.key)}
                         className={cn(
-                          "rounded-lg border cursor-pointer transition-all",
+                          "rounded-lg border cursor-pointer transition-colors",
                           compactMode ? "p-2" : "p-3",
                           isSelected 
                             ? "ring-2 ring-blue-500 border-blue-200 bg-blue-50/50" 
@@ -308,11 +318,11 @@ export function ConfiguracoesPermissoes() {
         </div>
 
         {/* Right panel - User permissions */}
-        <div className="col-span-8">
+        <div className="min-w-0 lg:col-span-8">
           {selectedModuloConfig && (
-            <div className="border rounded-lg p-5">
+            <div className="rounded-lg border p-3 sm:p-5">
               {/* Module header */}
-              <div className="flex items-center justify-between mb-5">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className={cn("w-10 h-10 rounded-lg flex items-center justify-center", selectedModuloConfig.iconBg)}>
                     <selectedModuloConfig.icon className={cn("w-5 h-5", selectedModuloConfig.iconColor)} />
@@ -354,11 +364,11 @@ export function ConfiguracoesPermissoes() {
                   <Users className="w-12 h-12 text-muted-foreground/30 mb-3" />
                   <p className="text-muted-foreground">Nenhum funcionário cadastrado</p>
                   <p className="text-sm text-muted-foreground/70">
-                    Adicione funcionários na aba Equipe
+                    Adicione funcionários na aba Usuários
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 xl:grid-cols-2">
                   {funcionarios.filter(f => f.ativo).map((funcionario) => {
                     const hasAccess = localPermissoes[funcionario.id]?.[selectedModulo] ?? false;
                     const initial = funcionario.nome.charAt(0).toUpperCase();
@@ -388,6 +398,7 @@ export function ConfiguracoesPermissoes() {
                           </div>
                         </div>
                         <Switch
+                          aria-label={`Acesso a ${selectedModuloConfig.nome} para ${funcionario.nome}`}
                           checked={hasAccess}
                           onCheckedChange={() => togglePermissao(funcionario.id, selectedModulo)}
                         />

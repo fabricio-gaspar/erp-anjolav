@@ -72,7 +72,7 @@ export function useOrderFulfillment(orderId: string | null) {
         .select(`
           id, origem, resultado, quantidade, motivo, nova_previsao, created_at,
           funcionario:funcionarios(nome),
-          item:itens_ordem_servico!inner(id, produto:produtos(nome, unidade)),
+          item:itens_ordem_servico!inner(id, produto:produtos!tenant_fk_6d244e33cca3a4644279(nome, unidade)),
           ordem:ordens_servico!qualidade_movimentos_ordem_servico_id_fkey!inner(origem, tenant_id)
         `)
         .eq("ordem_servico_id", orderId)
@@ -98,7 +98,7 @@ export function useOrderFulfillment(orderId: string | null) {
           funcionario:funcionarios(nome),
           itens:entregas_pedido_itens(
             quantidade,
-            item:itens_ordem_servico(id, produto:produtos(nome, unidade))
+            item:itens_ordem_servico(id, produto:produtos!tenant_fk_6d244e33cca3a4644279(nome, unidade))
           ),
           ordem:ordens_servico!entregas_pedido_ordem_servico_id_fkey!inner(origem, tenant_id)
         `)
@@ -120,6 +120,10 @@ export function useOrderFulfillment(orderId: string | null) {
       queryClient.invalidateQueries({ queryKey: ["itens_ordem_servico"] }),
       queryClient.invalidateQueries({ queryKey: ["order-quality"] }),
       queryClient.invalidateQueries({ queryKey: ["order-deliveries"] }),
+      queryClient.invalidateQueries({ queryKey: ["consulta-os"] }),
+      queryClient.invalidateQueries({ queryKey: ["itens-disponibilizacao-dia"] }),
+      queryClient.invalidateQueries({ queryKey: ["lista-dia-rols"] }),
+      queryClient.invalidateQueries({ queryKey: ["pdv-storage-occupancy"] }),
     ]);
   };
 

@@ -41,6 +41,9 @@ export function useOrderDirectory({ page, pageSize, filters, enabled = true }: U
       filters.payment,
       filters.dataInicio,
       filters.dataFim,
+      filters.prazoInicio,
+      filters.prazoFim,
+      filters.somenteDelivery,
     ],
     enabled: enabled && Boolean(session?.user.id && activeTenant?.id),
     queryFn: async (): Promise<OrderDirectoryPage> => {
@@ -59,7 +62,18 @@ export function useOrderDirectory({ page, pageSize, filters, enabled = true }: U
         .order("id", { ascending: false })
         .range(range.from, range.to);
 
-      if (allowedOrigins) query = query.in("origem", [...allowedOrigins]);
+      if (allowedOrigins) {
+        const operation = activeArea === "residencial" ? "domestico" : "industrial";
+        const origins = activeArea === "residencial" ? [...allowedOrigins, "domestico"] : allowedOrigins;
+        query = query.or(`operation_type.eq.${operation},and(operation_type.is.null,origem.in.(${origins.join(",")}))`);
+      }
+      if (filters.prazoInicio || filters.prazoFim) {
+        query = query.not("status", "in", "(entregue,cancelado,cancelada)")
+          .is("data_entrega", null).or("status_logistica.is.null,status_logistica.neq.entregue");
+        if (filters.prazoInicio) query = query.gte("data_previsao_entrega", filters.prazoInicio);
+        if (filters.prazoFim) query = query.lte("data_previsao_entrega", filters.prazoFim);
+      }
+      if (filters.somenteDelivery) query = query.eq("entrega_modalidade", "entrega");
       if (filters.rolStatus === "entregue") query = query.eq("status", "entregue");
       if (filters.rolStatus === "retirado") query = query.eq("status", "retirada");
       if (filters.rolStatus === "a_retirar") query = query.eq("status", "expedicao");

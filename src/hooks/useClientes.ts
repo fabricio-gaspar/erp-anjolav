@@ -1,3 +1,4 @@
+import { clientCatalogQuery } from "@/lib/clientCatalogQuery";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -52,6 +53,7 @@ export interface EnderecoCliente {
 }
 
 export interface ConfiguracaoPagamentoCliente {
+  prazo_apos_emissao_dias?: number | null;
   id: string;
   cliente_id: string;
   tipo_faturamento: string | null;
@@ -170,30 +172,8 @@ export function useClientes({ enabled = true }: { enabled?: boolean } = {}) {
   const { activeTenant, session, security } = useAuth();
 
   const { data: clientes = [], isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["clientes", session?.user.id, activeTenant?.id, activeArea],
+    ...clientCatalogQuery(session?.user.id, activeTenant?.id, activeArea),
     enabled: enabled && Boolean(session?.user.id && activeTenant?.id),
-    queryFn: async () => {
-      if (!session?.user.id || !activeTenant?.id) {
-        throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar clientes");
-      }
-      const clients: Cliente[] = [];
-      const pageSize = 500;
-      for (let page = 0; page < 200; page += 1) {
-        let query = supabase
-          .from("clientes")
-          .select("*")
-          .filter("tenant_id", "eq", activeTenant.id)
-          .order("razao_social")
-          .order("id")
-          .range(page * pageSize, (page + 1) * pageSize - 1);
-        if (activeArea !== "central") query = query.in("classificacao", clientClassificationValuesForArea(activeArea));
-        const { data, error } = await query;
-        if (error) throw error;
-        clients.push(...(data as Cliente[]));
-        if (data.length < pageSize) return clients;
-      }
-      throw new Error("A lista de clientes excedeu o limite de consulta. Refine a busca.");
-    },
   });
 
   const createCliente = useMutation({
@@ -323,7 +303,7 @@ export function useClientes({ enabled = true }: { enabled?: boolean } = {}) {
   };
 }
 
-export function useClienteById(clienteId: string | null) {
+export function useClienteById(clienteId: string | null, enabled = true) {
   const { activeArea } = useWorkspace();
   const { activeTenant, session } = useAuth();
   return useQuery({
@@ -340,7 +320,7 @@ export function useClienteById(clienteId: string | null) {
       if (error) throw error;
       return data as Cliente | null;
     },
-    enabled: Boolean(clienteId && session?.user.id && activeTenant?.id),
+    enabled: enabled && Boolean(clienteId && session?.user.id && activeTenant?.id),
   });
 }
 
@@ -517,6 +497,7 @@ export function useConfiguracaoPagamentoCliente(clienteId: string | null, enable
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["configuracao_pagamento_cliente"] });
       queryClient.invalidateQueries({ queryKey: ["client-profile"] });
+      queryClient.invalidateQueries({ queryKey: ["billing-period-clients"] });
       toast.success("Configuração de pagamento salva!");
     },
     onError: (error) => {

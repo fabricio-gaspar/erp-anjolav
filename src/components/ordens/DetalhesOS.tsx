@@ -82,7 +82,11 @@ export function DetalhesOS({ ordemServicoId, onBack }: DetalhesOSProps) {
         .select("*")
         .eq("id", ordemServicoId)
         .filter("tenant_id", "eq", activeTenant.id);
-      if (allowedOrigins) query = query.in("origem", [...allowedOrigins]);
+      if (allowedOrigins) {
+        const operation = activeArea === "industrial" ? "industrial" : "domestico";
+        const origins = operation === "industrial" ? allowedOrigins : [...allowedOrigins, "domestico"];
+        query = query.or(`operation_type.eq.${operation},and(operation_type.is.null,origem.in.(${origins.join(",")}))`);
+      }
       const { data, error } = await query.maybeSingle();
       if (error) throw error;
       if (!data) return null;
@@ -280,7 +284,6 @@ export function DetalhesOS({ ordemServicoId, onBack }: DetalhesOSProps) {
         paymentStatus={ordem.status_pagamento}
         qualityStatus={ordem.status_qualidade}
         logisticsStatus={ordem.status_logistica}
-        fiscalStatus={ordem.status_fiscal}
         totalValue={ordem.valor_total}
         paidValue={ordem.valor_pago}
       />

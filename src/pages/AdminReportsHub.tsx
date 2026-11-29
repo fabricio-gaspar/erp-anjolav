@@ -3,8 +3,16 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { CentralReportSelector } from "@/components/relatorios/CentralReportSelector";
 
 export default function AdminReportsHub() {
-  return <AppLayout title="Central de relatórios" subtitle="Consultas e análises da empresa"><div className="page-shell space-y-4">
-    <PageHeader eyebrow="Relatórios" title="Central de relatórios" description="Consulte os dados por assunto, período e operação, conforme suas permissões." />
-    <CentralReportSelector />
-  </div></AppLayout>;
+  return (
+    <AppLayout title="Relatórios">
+      <div className="page-shell">
+        <PageHeader
+          eyebrow="Consultas gerenciais"
+          title="Relatórios"
+          description="Escolha uma consulta para abrir seus filtros e opções de exportação."
+        />
+        <CentralReportSelector administrative />
+      </div>
+    </AppLayout>
+  );
 }

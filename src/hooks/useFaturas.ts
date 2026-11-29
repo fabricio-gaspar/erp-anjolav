@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import type { Json } from "@/integrations/supabase/types";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { clientClassificationValuesForArea } from "@/lib/operations";
 
 export interface Fatura {
@@ -172,6 +173,7 @@ export interface PreviaRefaturamentoOrigem {
 
 export interface PreviaRefaturamento {
   elegivel: boolean;
+  revisao: string;
   motivosBloqueio: string[];
   fatura: {
     id: string;
@@ -189,6 +191,7 @@ export interface PreviaRefaturamento {
 
 export interface RefaturarFaturaInput {
   id: string;
+  revisao: string;
   motivo: string;
   ajustes: Array<{
     lancamentoId: string;
@@ -250,7 +253,8 @@ function readFaturaCommandResult(data: unknown): FaturaCommandResult {
 }
 
 function readPreviaRefaturamento(data: unknown): PreviaRefaturamento {
-  if (!data || typeof data !== "object" || !("fatura" in data) || !("origens" in data)) {
+  if (!data || typeof data !== "object" || !("fatura" in data) || !("origens" in data)
+    || !("revisao" in data) || typeof data.revisao !== "string") {
     throw new Error("A prévia do refaturamento não retornou dados válidos");
   }
   return data as PreviaRefaturamento;
@@ -264,8 +268,10 @@ function readRefaturarFaturaResult(data: unknown): RefaturarFaturaResult {
 }
 
 export function usePreviaRefaturamentoFatura(faturaId: string | null, enabled = true) {
+  const { activeTenant, session } = useAuth();
+  const { activeArea } = useWorkspace();
   return useQuery({
-    queryKey: ["fatura", "previa-refaturamento", faturaId],
+    queryKey: ["fatura", "previa-refaturamento", faturaId, activeTenant?.id, session?.user.id, activeArea],
     queryFn: async () => {
       if (!faturaId) return null;
       const { data, error } = await supabase.rpc("obter_previa_refaturamento_industrial", {
@@ -274,58 +280,8 @@ export function usePreviaRefaturamentoFatura(faturaId: string | null, enabled = 
       if (error) throw error;
       return readPreviaRefaturamento(data);
     },
-    enabled: enabled && !!faturaId,
+    enabled: Boolean(enabled && faturaId && activeTenant?.id && session?.user.id),
     retry: false,
-  });
-}
-
-export interface CriarFaturaComLancamentosInput {
-  cliente_id: string;
-  periodo_inicio: string;
-  periodo_fim: string;
-  valor_total: number;
-  tipo_relatorio: string;
-  itens_snapshot: Json;
-  observacao_fatura?: string | null;
-  lancamento_ids: string[];
-  idempotency_key: string;
-}
-
-export interface CriarFaturaComLancamentosResult {
-  id: string;
-  status: string;
-  valorTotal: number;
-  quantidadeLancamentos?: number;
-  idempotent: boolean;
-}
-
-export function useCreateFaturaComLancamentos() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (input: CriarFaturaComLancamentosInput) => {
-      const { data, error } = await supabase.rpc("criar_fatura_com_lancamentos", {
-        _cliente_id: input.cliente_id,
-        _periodo_inicio: input.periodo_inicio,
-        _periodo_fim: input.periodo_fim,
-        _valor_total: input.valor_total,
-        _tipo_relatorio: input.tipo_relatorio,
-        _itens_snapshot: input.itens_snapshot,
-        _observacao_fatura: input.observacao_fatura ?? null,
-        _lancamento_ids: input.lancamento_ids,
-        _idempotency_key: input.idempotency_key,
-      });
-      if (error) throw error;
-
-      const result = data as unknown as CriarFaturaComLancamentosResult;
-      if (!result?.id) throw new Error("A criação da fatura não retornou um identificador");
-      return result;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["faturas"] });
-      queryClient.invalidateQueries({ queryKey: ["lancamentos"] });
-      queryClient.invalidateQueries({ queryKey: ["demonstrativo-industrial"] });
-    },
   });
 }
 
@@ -346,11 +302,14 @@ export function useFaturas(
       queryClient.invalidateQueries({ queryKey: ["fatura"] }),
       queryClient.invalidateQueries({ queryKey: ["lancamentos"] }),
       queryClient.invalidateQueries({ queryKey: ["ordens-servico"] }),
+      queryClient.invalidateQueries({ queryKey: ["consulta-os"] }),
       queryClient.invalidateQueries({ queryKey: ["fluxo_caixa"] }),
       queryClient.invalidateQueries({ queryKey: ["financeiro-agregado"] }),
       queryClient.invalidateQueries({ queryKey: ["relatorio-financeiro"] }),
       queryClient.invalidateQueries({ queryKey: ["accounts-receivable-directory"] }),
       queryClient.invalidateQueries({ queryKey: ["period-invoices"] }),
+      queryClient.invalidateQueries({ queryKey: ["billing-period-clients"] }),
+      queryClient.invalidateQueries({ queryKey: ["billing-period-rolls"] }),
       queryClient.invalidateQueries({ queryKey: ["caixa-aberto"] }),
       queryClient.invalidateQueries({ queryKey: ["caixa-resumo"] }),
     ]);
@@ -485,6 +444,7 @@ export function useFaturas(
       await assertFaturaInScope(input.id);
       const { data, error } = await supabase.rpc("refaturar_fatura_industrial", {
         _fatura_cancelada_id: input.id,
+        _revisao: input.revisao,
         _motivo: input.motivo,
         _ajustes: input.ajustes as unknown as Json,
         _idempotency_key: input.idempotencyKey
@@ -558,31 +518,6 @@ export function useFaturaById(faturaId: string | null) {
       return data as Fatura | null;
     },
     enabled: !!faturaId,
-  });
-}
-
-// Hook para verificar se lançamentos já estão vinculados a outra fatura
-export function useValidateLancamentosForFatura() {
-  return useMutation({
-    mutationFn: async (lancamentoIds: string[]) => {
-      const { data, error } = await supabase
-        .from("lancamentos_fatura")
-        .select("lancamento_id, fatura_id")
-        .in("lancamento_id", lancamentoIds);
-
-      if (error) throw error;
-
-      const jaVinculados = data || [];
-      if (jaVinculados.length > 0) {
-        return {
-          valid: false,
-          message: `${jaVinculados.length} lançamento(s) já estão vinculados a outra fatura.`,
-          conflitos: jaVinculados,
-        };
-      }
-
-      return { valid: true, message: "", conflitos: [] };
-    },
   });
 }
 

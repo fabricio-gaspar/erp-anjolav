@@ -1,7 +1,7 @@
 // Utilitários para o fluxo de faturamento
 
 import type { Json } from "@/integrations/supabase/types";
-import type { DadosFaturamento } from "@/components/faturamento/FaturamentoModal";
+
 
 // Templates de mensagem com variáveis
 export interface TemplateVariables {
@@ -206,14 +206,3 @@ export function validarDadosFiscaisCliente(cliente: {
 }
 
 // Gera snapshot dos itens faturados
-export function gerarSnapshotItens(dados: DadosFaturamento): Json {
-  return dados.itens.map((item) => ({
-    id: item.id,
-    produto: item.produto,
-    quantidade: item.quantidade,
-    unidade: item.unidade,
-    valor_unitario: item.valorUnitario,
-    valor_total: item.valorTotal,
-    data_snapshot: new Date().toISOString(),
-  })) as Json;
-}

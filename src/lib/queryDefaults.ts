@@ -5,6 +5,9 @@ const QUERY_RETRY_DELAY_BASE_MS = 1_000;
 const QUERY_RETRY_DELAY_MAX_MS = 30_000;
 
 export const dashboardQueryKeyPrefixes = [
+  ["overview-summary"],
+  ["agendamentos"],
+  ["accounts-receivable-directory"],
   ["metricas_producao"],
   ["agenda_retiradas"],
   ["agenda_entregas"],
@@ -18,6 +21,9 @@ export const dashboardQueryKeyPrefixes = [
   ["estoque_produtos"],
   ["rols_loja"],
   ["central-pending-rol-summary"],
+  ["billing-period-clients"],
+  ["stock-directory"],
+  ["configuracoes_gerais"],
 ] as const;
 
 const dashboardProductionAdvanceQueryKeyPrefixes = [

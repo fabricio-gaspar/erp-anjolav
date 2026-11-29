@@ -22,17 +22,17 @@ export {
 } from "@/lib/auditEvents";
 
 export interface AuditEventsPage {
-  events: Array<AuditEventSummary & { actor_name: string }>;
+  events: Array<AuditEventSummary & { actor_name: string; deletion_count?: number }>;
   nextCursor: string | null;
 }
 
-export function useAuditEvents(options: AuditEventsOptions = {}) {
+export function useAuditEvents(options: AuditEventsOptions = {}, requested = true, deletionDetails = false) {
   const { session, activeTenant } = useAuth();
   const plan = buildAuditEventsQueryPlan(options);
-  const enabled = Boolean(session?.user && activeTenant?.id);
+  const enabled = requested && Boolean(session?.user && activeTenant?.id);
 
   return useQuery<AuditEventsPage>({
-    queryKey: ["audit-events", activeTenant?.id, plan],
+    queryKey: ["audit-events", session?.user.id, activeTenant?.id, plan, deletionDetails],
     enabled,
     retry: false,
     queryFn: async () => {
@@ -40,9 +40,11 @@ export function useAuditEvents(options: AuditEventsOptions = {}) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para consultar a auditoria");
       }
 
-      let query = supabase
-        .from("audit_events")
-        .select(AUDIT_EVENT_SUMMARY_SELECT)
+      const projection: string = deletionDetails
+        ? `${AUDIT_EVENT_SUMMARY_SELECT},source:old_data->>origem,quantity:old_data->>quantidade`
+        : AUDIT_EVENT_SUMMARY_SELECT;
+      let query = supabase.from("audit_events").select(projection)
+        .eq("tenant_id", activeTenant.id)
         .order("occurred_at", { ascending: false })
         .order("id", { ascending: false })
         .limit(plan.limit + 1);
@@ -57,7 +59,7 @@ export function useAuditEvents(options: AuditEventsOptions = {}) {
         );
       }
 
-      const { data, error } = await query;
+      const { data, error } = await query.returns<Array<AuditEventSummary & { source?: string; quantity?: string }>>();
       if (error) throw error;
 
       const events = (data ?? []).slice(0, plan.limit);
@@ -86,6 +88,8 @@ export function useAuditEvents(options: AuditEventsOptions = {}) {
       }
       const eventsWithActors = events.map((event) => ({
         ...event,
+          deletion_count: event.source === "manutencao_entidades" && event.quantity != null
+            ? Number(event.quantity) : undefined,
         actor_name: event.actor_id ? employeeNames.get(event.actor_id) ?? "Usuário não identificado" : "Sistema",
       }));
       const hasMore = (data?.length ?? 0) > plan.limit;

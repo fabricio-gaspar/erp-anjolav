@@ -45,3 +45,18 @@ O frontend é publicado no projeto Sites identificado em
 Supabase correspondente e validadas antes do frontend. Nunca execute
 migrações somente porque o build passou. O boleto e a NFS-e dependem de
 configuração e homologação do provedor antes de habilitar.
+
+### Conferência dos pagamentos antes da publicação
+
+O build consulta automaticamente o banco quando o ambiente fornece
+`SUPABASE_ACCESS_TOKEN` com permissão de leitura do projeto. Para usar o conector
+Supabase em seu lugar, siga o procedimento abaixo.
+
+No projeto Supabase de produção `uomhckyqghkcnctbdwvp`, execute
+`scripts/read-payment-schema.sql` com acesso de leitura. Salve o objeto JSON
+da coluna `evidence` em um arquivo temporário fora do repositório. Informe
+seu caminho em `ANJOLAV_PDV_SCHEMA_FILE` no ambiente que executa
+`npm run build`. O build de publicação compara a consulta recente ao
+banco, os tipos de `pdv_pagamentos` e as projeções do painel e das Edge Functions.
+A conferência contém somente nomes de colunas. Para trabalhar localmente,
+`npm run preflight:production` executa as verificações e o build local.

@@ -36,9 +36,10 @@ export function PageHeader({ eyebrow, title, description, actions, className }: 
       className={cn(
         isPdvPage
           ? "pdv-page-heading"
-          : "flex flex-col gap-3 border-b border-border/70 px-1 pb-5 lg:flex-row lg:items-end lg:justify-between",
+          : "flex flex-col gap-2 border-b border-border/70 pb-3 sm:gap-3 lg:flex-row lg:items-end lg:justify-between",
         className,
       )}
+      data-admin-page-header={!isPdvPage || undefined}
       data-pdv-page-header={isPdvPage ? "true" : undefined}
     >
       {isPdvPage && (
@@ -57,30 +58,23 @@ export function PageHeader({ eyebrow, title, description, actions, className }: 
         </>
       )}
       <div className={cn("min-w-0", isPdvPage && "pdv-page-heading__main")}>
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              "h-2.5 w-2.5 shrink-0 rounded-full bg-primary shadow-[0_0_10px_hsl(var(--primary)/0.35)]",
-              isPdvPage && "pdv-page-heading__dot",
-            )}
-            aria-hidden="true"
-          />
+        {isPdvPage && eyebrow !== title && <div className="flex items-center gap-2">
           <span className={cn(
-            "text-[11px] font-black uppercase tracking-[0.25em] text-muted-foreground",
+            "text-[11px] font-semibold uppercase tracking-[0.13em] text-muted-foreground",
             isPdvPage && "pdv-page-heading__eyebrow",
           )}>
             {eyebrow}
           </span>
-        </div>
+        </div>}
         <h1 className={cn(
-          "mt-1 text-[26px] font-bold tracking-[-0.035em] text-foreground sm:text-[28px]",
+          "mt-0.5 text-[23px] font-bold tracking-tight text-foreground sm:text-[26px]",
           isPdvPage && "pdv-page-heading__title",
         )}>
           {title}
         </h1>
         {description && (
           <p className={cn(
-            "mt-1 max-w-3xl text-sm font-medium text-muted-foreground",
+            "mt-0.5 max-w-3xl text-sm text-muted-foreground",
             isPdvPage && "pdv-page-heading__description",
           )}>
             {description}

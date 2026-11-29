@@ -13,11 +13,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { escapeHtml, openPrintDocument, printDocumentWhenReady } from "@/lib/safePrint";
+import { billingReportCells, billingReportLabel, billingReportTable, billingReportTableHtml } from "@/lib/billingReport";
 import { csvSafeCell } from "@/lib/faturamentoUtils";
 import { clientClassificationLabel } from "@/lib/operations";
 import { useConfiguracoesGerais } from "@/hooks/useConfiguracoesGerais";
 import { useConfiguracaoPagamentoCliente } from "@/hooks/useClientes";
-import { parseCustomerPaymentTerms, BILLING_FREQUENCY_LABELS } from "@/lib/customerPaymentTerms";
+import { parseCustomerPaymentTerms, BILLING_FREQUENCY_LABELS, PAYMENT_CONDITION_LABELS, PAYMENT_METHOD_LABELS, industrialClosingDescription } from "@/lib/customerPaymentTerms";
+import { getBusinessMinute } from "@/lib/overviewAlerts";
 import { suggestBillingPeriod } from "@/lib/billingCycles";
 
 interface BillingClient {
@@ -56,8 +58,10 @@ interface BillingItem {
   subtotal: number;
 }
 
+type BillingClientDetails = Pick<BillingClient, "cliente_id" | "razao_social" | "cpf_cnpj" | "tipo_relatorio">;
+
 interface ReportDraft {
-  client: BillingClient;
+  client: BillingClientDetails;
   rolls: BillingRol[];
   itemsByLaunch: Record<string, BillingItem[]>;
   total: number;
@@ -72,26 +76,14 @@ const PAGE_SIZE = 25;
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const dateLabel = (value: string) => format(parseISO(value), "dd/MM/yyyy");
 
-function reportRows(draft: ReportDraft): Array<[string, string, string, number, string, number, number]> {
-  const detailed: Array<[string, string, string, number, string, number, number]> = draft.rolls.flatMap(roll =>
-    (draft.itemsByLaunch[roll.lancamento_id || ""] || []).map(item => [
-      roll.numero, dateLabel(roll.data_retirada), item.produto_nome,
-      Number(item.quantidade), item.unidade, Number(item.preco_unitario), Number(item.subtotal),
-    ] as [string, string, string, number, string, number, number])
+function draftTable(draft: ReportDraft) {
+  const items = draft.rolls.flatMap(roll =>
+    (draft.itemsByLaunch[roll.lancamento_id || ""] || []).map(item => ({
+      numero_rol: roll.numero, data_rol: roll.data_retirada, produto: item.produto_nome,
+      quantidade: item.quantidade, unidade: item.unidade, valor_unitario: item.preco_unitario, valor_total: item.subtotal,
+    }))
   );
-  if (draft.client.tipo_relatorio !== "mapa") return detailed;
-  const grouped = new Map<string, [string, string, string, number, string, number, number]>();
-  for (const row of detailed) {
-    const key = JSON.stringify([row[2], row[4], row[5]]);
-    const existing = grouped.get(key);
-    if (existing) {
-      existing[3] += row[3];
-      existing[6] += row[6];
-    } else {
-      grouped.set(key, ["—", "—", row[2], row[3], row[4], row[5], row[6]]);
-    }
-  }
-  return [...grouped.values()].sort((a, b) => a[2].localeCompare(b[2], "pt-BR"));
+  return billingReportTable(draft.client.tipo_relatorio, items);
 }
 
 function readPage<T>(value: unknown): Paged<T> {
@@ -102,9 +94,9 @@ function readPage<T>(value: unknown): Paged<T> {
 }
 
 function downloadCsv(draft: ReportDraft, start: string, end: string) {
-  const header = ["ROL", "Data do ROL", "Peça ou serviço", "Quantidade", "Unidade", "Valor unitário", "Subtotal"];
-  const rows = reportRows(draft).map(row => [row[0], row[1], row[2], row[3], row[4], row[5].toFixed(2), row[6].toFixed(2)]);
-  const csv = [header, ...rows].map(row => row.map(csvSafeCell).join(";")).join("\r\n");
+  const table = draftTable(draft);
+  const csv = [table.headers, ...table.rows.map(row => billingReportCells(table, row, true))]
+    .map(row => row.map(csvSafeCell).join(";")).join("\r\n");
   const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -114,17 +106,14 @@ function downloadCsv(draft: ReportDraft, start: string, end: string) {
 }
 
 function printReport(draft: ReportDraft, start: string, end: string) {
-  const rows = reportRows(draft).map(row =>
-    `<tr><td>${escapeHtml(row[0])}</td><td>${escapeHtml(row[1])}</td><td>${escapeHtml(row[2])}</td><td>${escapeHtml(row[3])}</td><td>${escapeHtml(row[4])}</td><td>${money.format(row[5])}</td><td>${money.format(row[6])}</td></tr>`
-  ).join("");
   const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório de faturamento</title>
   <style>body{font:13px Arial,sans-serif;margin:28px;color:#102033}h1{font-size:21px}p{margin:6px 0}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #bac6d2;padding:7px;text-align:left}th{background:#edf4fb}.total{text-align:right;font-size:18px;font-weight:bold;margin-top:20px}</style>
   </head><body><h1>Relatório de faturamento</h1><p><strong>Cliente:</strong> ${escapeHtml(draft.client.razao_social)}</p>
   <p><strong>Documento:</strong> ${escapeHtml(draft.client.cpf_cnpj || "Não informado")}</p>
   <p><strong>ROLs abertos entre:</strong> ${dateLabel(start)} e ${dateLabel(end)}</p>
   <p><strong>Operação:</strong> ${draft.rolls[0]?.operacao === "industrial" ? "Industrial" : "Doméstico"}</p>
-  <p><strong>Formato cadastrado:</strong> ${escapeHtml(draft.client.tipo_relatorio)}</p>
-  <table><thead><tr><th>ROL</th><th>Data</th><th>Peça ou serviço</th><th>Qtd.</th><th>Un.</th><th>Unitário</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table>
+  <p><strong>Formato cadastrado:</strong> ${escapeHtml(billingReportLabel(draft.client.tipo_relatorio))}</p>
+  ${billingReportTableHtml(draftTable(draft))}
   <p class="total">Total: ${money.format(draft.total)}</p></body></html>`;
   const windowRef = openPrintDocument(html);
   if (!windowRef) {
@@ -135,27 +124,64 @@ function printReport(draft: ReportDraft, start: string, end: string) {
 }
 
 export function FaturamentoPeriodoTab({
-  start, end, onClosed, onPeriodChange,
+  start, end, requestedClientId, onClearClient, onClosed, onPeriodChange,
 }: {
   start: string;
   end: string;
+  requestedClientId?: string;
+  onClearClient: () => void;
   onClosed: () => void;
   onPeriodChange: (start: string, end: string) => void;
 }) {
   const { activeArea } = useWorkspace();
+  const billingArea = requestedClientId ? "industrial" : activeArea;
   const { activeTenant, user } = useAuth();
   const queryClient = useQueryClient();
   const { configuracao: billingConfig, error: billingConfigError } = useConfiguracoesGerais();
   const [clientPage, setClientPage] = useState(1);
   const [rollPage, setRollPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [client, setClient] = useState<BillingClient | null>(null);
+  const [selectedClient, setClient] = useState<BillingClient | null>(null);
+  const focusedClient = useQuery({
+    queryKey: ["billing-period-clients", "focused", activeTenant?.id, user?.id, requestedClientId],
+    enabled: Boolean(activeTenant && user && requestedClientId),
+    queryFn: async ({ signal }): Promise<BillingClientDetails | null> => {
+      const tenantId = activeTenant!.id;
+      const id = requestedClientId!;
+      const [clientResult, reportResult] = await Promise.all([
+        supabase.from("clientes").select("id,razao_social,cpf_cnpj").eq("id", id).eq("tenant_id", tenantId).abortSignal(signal).maybeSingle(),
+        supabase.from("configuracoes_cliente").select("tipo_relatorio").eq("cliente_id", id).eq("tenant_id", tenantId).abortSignal(signal).maybeSingle(),
+      ]);
+      if (clientResult.error) throw clientResult.error;
+      if (reportResult.error) throw reportResult.error;
+      if (!clientResult.data) return null;
+      const { id: cliente_id, razao_social, cpf_cnpj } = clientResult.data;
+      return { cliente_id, razao_social, cpf_cnpj, tipo_relatorio: reportResult.data?.tipo_relatorio ?? "detalhado" };
+    },
+  });
+  const client = requestedClientId ? focusedClient.data : selectedClient;
   const { configuracao: customerPayment, isLoading: loadingCustomerPayment } = useConfiguracaoPagamentoCliente(client?.cliente_id ?? null);
   const customerTerms = parseCustomerPaymentTerms(customerPayment);
-  const suggestedPeriod = suggestBillingPeriod(customerTerms, format(new Date(), "yyyy-MM-dd"));
+  const today = getBusinessMinute(new Date()).slice(0, 10);
+  const industrial = billingArea === "industrial" || (billingArea === "central" && selectedClient?.classificacao === "industrial");
+  const closingDescription = industrial && industrialClosingDescription(customerTerms.frequency, customerTerms.closingDay);
+  const closing = useQuery({
+    queryKey: ["industrial-closing-period", activeTenant?.id, user?.id, today, customerTerms.frequency, customerTerms.closingDay],
+    enabled: Boolean(closingDescription && activeTenant && user),
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc("consultar_competencia_industrial", {
+        _frequencia: customerTerms.frequency, _dia: customerTerms.closingDay!, _referencia: today,
+      }).abortSignal(signal).single();
+      if (error) throw error;
+      return { start: data.inicio, end: data.fim };
+    },
+  });
+  const suggestedPeriod = closingDescription ? closing.data : suggestBillingPeriod(customerTerms, today);
+  const reportLabel = billingReportLabel(client?.tipo_relatorio);
   const maxRolls = billingConfig?.faturamento_limite_rols ?? 200;
   const [selected, setSelected] = useState<Record<string, BillingRol>>({});
   const [draft, setDraft] = useState<ReportDraft | null>(null);
+  const previewTable = useMemo(() => draft && draftTable(draft), [draft]);
   const [reviewed, setReviewed] = useState(false);
   const [note, setNote] = useState("");
   const [preparing, setPreparing] = useState(false);
@@ -177,23 +203,23 @@ export function FaturamentoPeriodoTab({
 
   const clients = useQuery({
     queryKey: ["billing-period-clients", activeTenant?.id, user?.id, activeArea, start, end, clientPage],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error } = await supabase.rpc("consultar_clientes_faturamento_periodo", {
         _area: activeArea, _inicio: start, _fim: end, _pagina: clientPage, _tamanho: PAGE_SIZE,
-      });
+      }).abortSignal(signal);
       if (error) throw error;
       return readPage<BillingClient>(data);
     },
-    enabled: Boolean(activeTenant && user && validPeriod),
+    enabled: Boolean(activeTenant && user && validPeriod && !requestedClientId),
   });
   const rolls = useQuery({
-    queryKey: ["billing-period-rolls", activeTenant?.id, user?.id, activeArea, start, end, client?.cliente_id, rollPage],
-    queryFn: async () => {
+    queryKey: ["billing-period-rolls", activeTenant?.id, user?.id, billingArea, start, end, client?.cliente_id, rollPage],
+    queryFn: async ({ signal }) => {
       if (!client) return { total: 0, items: [] } as Paged<BillingRol>;
       const { data, error } = await supabase.rpc("consultar_rols_faturamento_periodo", {
-        _area: activeArea, _cliente_id: client.cliente_id,
+        _area: billingArea, _cliente_id: client.cliente_id,
         _inicio: start, _fim: end, _pagina: rollPage, _tamanho: PAGE_SIZE,
-      });
+      }).abortSignal(signal);
       if (error) throw error;
       return readPage<BillingRol>(data);
     },
@@ -236,12 +262,12 @@ export function FaturamentoPeriodoTab({
   const closeBilling = useMutation({
     mutationFn: async (current: ReportDraft) => {
       const ids = current.rolls.map(row => row.lancamento_id as string).sort();
-      const fingerprint = JSON.stringify([activeArea, current.client.cliente_id, start, end, ids]);
+      const fingerprint = JSON.stringify([billingArea, current.client.cliente_id, start, end, ids]);
       if (commandKey.current?.fingerprint !== fingerprint) {
         commandKey.current = { fingerprint, key: `billing-period:${crypto.randomUUID()}` };
       }
       const { data, error } = await supabase.rpc("fechar_faturamento_rols", {
-        _area: activeArea, _cliente_id: current.client.cliente_id,
+        _area: billingArea, _cliente_id: current.client.cliente_id,
         _periodo_inicio: start, _periodo_fim: end, _lancamento_ids: ids,
         _idempotency_key: commandKey.current.key, _observacao: note.trim() || null,
       });
@@ -272,7 +298,7 @@ export function FaturamentoPeriodoTab({
     try {
       const ids = selectedRows.map(row => row.lancamento_id as string);
       const { data, error } = await supabase.from("lancamentos")
-        .select("id, valor_total, itens:itens_lancamento(id, produto_nome, quantidade, unidade, preco_unitario, subtotal)")
+        .select("id, valor_total, itens:itens_lancamento!itens_lancamento_lancamento_id_fkey(id, produto_nome, quantidade, unidade, preco_unitario, subtotal)")
         .eq("tenant_id", activeTenant.id).in("id", ids);
       if (error) throw error;
       if (!data || data.length !== ids.length) throw new Error("Alguns lançamentos não estão disponíveis. Atualize a lista.");
@@ -323,37 +349,47 @@ export function FaturamentoPeriodoTab({
 
   if (!validPeriod) return <p role="alert" className="text-sm text-destructive">Informe um intervalo válido de até 366 dias.</p>;
 
-  return <div className="space-y-5">
+  return <div className="space-y-3">
     {billingConfigError && <p role="alert" className="text-sm text-destructive">Não foi possível ler o limite de faturamento. Confira a conexão antes de fechar uma fatura.</p>}
-    <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
-      Período baseado na <strong className="text-foreground">data de abertura do ROL</strong>. A operação é a registrada no ROL; somente ROLs com condição “Faturado”, sem pagamento e sem fatura podem ser selecionados. Cada fatura reúne uma operação.
+    <div className="rounded-lg border bg-muted/25 px-3 py-2 text-sm text-muted-foreground">
+      O período usa a data de abertura do ROL. Selecione ROLs faturáveis de uma operação por fatura.
     </div>
-    <div className="grid gap-5 lg:grid-cols-[minmax(280px,2fr)_minmax(340px,3fr)]">
-      <section className="space-y-3" aria-label="Clientes com movimento">
-        <div className="flex items-center justify-between"><h2 className="font-semibold">Empresas com movimento</h2><span className="text-sm text-muted-foreground">{clients.data?.total ?? 0} cliente(s)</span></div>
+    <div className="grid items-start gap-3 lg:grid-cols-[minmax(260px,2fr)_minmax(300px,3fr)]">
+      {requestedClientId ? <section className="min-w-0 space-y-2.5 rounded-lg border bg-card p-3" aria-label="Cliente do fechamento industrial">
+        <h2 className="font-semibold">Fechamento industrial por cliente</h2>
+        {focusedClient.isLoading ? <p role="status">Carregando cliente…</p>
+          : focusedClient.isError ? <div role="alert" className="space-y-2 text-sm"><p>Não foi possível consultar o cliente.</p><Button size="sm" variant="outline" onClick={() => void focusedClient.refetch()}>Tentar novamente</Button></div>
+          : client ? <p className="break-words text-sm font-medium">{client.razao_social}</p>
+          : <p className="text-sm text-muted-foreground">Cliente indisponível para a empresa atual.</p>}
+        <Button size="sm" variant="outline" onClick={onClearClient}>Ver todos os clientes</Button>
+      </section> : <section className="min-w-0 space-y-2.5 rounded-lg border bg-card p-3" aria-label="Clientes com movimento">
+        <div className="flex items-center justify-between"><h2 className="font-semibold">Clientes com movimento</h2><span className="text-sm text-muted-foreground">{clients.data?.total ?? 0} cliente(s)</span></div>
         <div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input className="pl-9" value={search} onChange={event => setSearch(event.target.value)} placeholder="Filtrar clientes desta página" aria-label="Filtrar clientes desta página" /></div>
         {clients.isLoading ? <p role="status" className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Consultando movimentos...</p>
           : clients.error ? <div role="alert" className="space-y-2 text-sm"><p>Não foi possível consultar as empresas: {clients.error.message}</p><Button variant="outline" onClick={() => void clients.refetch()}>Tentar novamente</Button></div>
           : clients.data?.total === 0 ? <p className="rounded-lg border p-4 text-sm text-muted-foreground">Nenhum ROL aberto neste período.</p>
-          : visibleClients.length === 0 ? <p className="text-sm text-muted-foreground">Nenhuma empresa corresponde ao filtro nesta página.</p>
-          : visibleClients.map(row => <button key={row.cliente_id} type="button" onClick={() => selectClient(row)}
+          : visibleClients.length === 0 ? <p className="text-sm text-muted-foreground">Nenhum cliente corresponde ao filtro nesta página.</p>
+          : visibleClients.map(row => <button key={row.cliente_id} type="button" aria-pressed={client?.cliente_id === row.cliente_id} onClick={() => selectClient(row)}
               className={`w-full rounded-md border px-3 py-2 text-left transition-colors hover:bg-muted/50 ${client?.cliente_id === row.cliente_id ? "border-primary bg-primary/5" : "bg-card"}`}>
               <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><span className="font-semibold text-foreground">{row.razao_social}</span><span className="text-xs font-medium text-muted-foreground">{clientClassificationLabel(row.classificacao)} · {row.movimentos} ROL(s)</span></span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">{row.cpf_cnpj || "Sem documento"} · <strong className="text-foreground">{row.faturaveis} faturáveis</strong> · {money.format(Number(row.valor_faturavel))}{row.nao_faturaveis > 0 ? ` · ${row.nao_faturaveis} bloqueado(s)` : ""}</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">{row.cpf_cnpj || "Sem documento"} · <strong className="text-foreground">{money.format(Number(row.valor_faturavel))} a faturar</strong> · {row.faturaveis} de {row.movimentos} ROLs elegíveis{row.nao_faturaveis > 0 ? ` · ${row.nao_faturaveis} bloqueado(s)` : ""}</span>
             </button>)}
         <div className="flex items-center justify-between gap-2 text-sm">
           <Button variant="outline" size="sm" disabled={clientPage <= 1} onClick={() => setClientPage(page => page - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Anterior</Button>
           <span>Página {clientPage} de {Math.max(1, Math.ceil((clients.data?.total ?? 0) / PAGE_SIZE))}</span>
           <Button variant="outline" size="sm" disabled={clientPage * PAGE_SIZE >= (clients.data?.total ?? 0)} onClick={() => setClientPage(page => page + 1)}>Próxima<ChevronRight className="ml-1 h-4 w-4" /></Button>
         </div>
-      </section>
+      </section>}
 
-      <section className="space-y-3" aria-label="ROLs do cliente selecionado">
-        <div><h2 className="font-semibold">Conferência de ROLs</h2><p className="text-sm text-muted-foreground">{client ? client.razao_social : "Selecione uma empresa para ver seus ROLs."}</p></div>
+      <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3" aria-label="ROLs do cliente selecionado">
+        <div><h2 className="font-semibold">Conferência de ROLs</h2><p className="text-sm text-muted-foreground">{client ? client.razao_social : "Selecione um cliente para conferir os valores e o motivo de cada bloqueio."}</p></div>
         {client && <>
           <div className="rounded-lg border bg-card p-3 text-sm space-y-2">
-            <p>Relatório: <strong>{client.tipo_relatorio || "detalhado"}</strong> · Pagamento cadastrado: <strong>{client.forma_pagamento || "não definido"}</strong></p>
+            <p>Relatório: <strong>{reportLabel ?? client.tipo_relatorio}</strong> · Método preferido: <strong>{customerTerms.preferredMethod ? PAYMENT_METHOD_LABELS[customerTerms.preferredMethod] : "não definido"}</strong></p>
             {loadingCustomerPayment ? <p>Consultando ciclo do cliente...</p> : <p>Ciclo: <strong>{customerTerms.condition === "faturado" ? BILLING_FREQUENCY_LABELS[customerTerms.frequency] : "Pagamento no PDV"}</strong>{suggestedPeriod ? ` · último período completo: ${dateLabel(suggestedPeriod.start)} a ${dateLabel(suggestedPeriod.end)}` : ""}</p>}
+            {customerTerms.conditionConfigured && <p>{PAYMENT_CONDITION_LABELS[customerTerms.condition]}{customerPayment?.prazo_apos_emissao_dias ? ` · Vencimento em ${customerPayment.prazo_apos_emissao_dias} dias corridos após a emissão` : ""}</p>}
+            {closingDescription && <p className="text-muted-foreground">{closingDescription}</p>}
+            {closingDescription && closing.isError && <Button type="button" size="sm" variant="outline" onClick={() => void closing.refetch()}>Tentar carregar a competência novamente</Button>}
             {suggestedPeriod && (suggestedPeriod.start !== start || suggestedPeriod.end !== end) && <Button type="button" size="sm" variant="outline" onClick={() => onPeriodChange(suggestedPeriod.start, suggestedPeriod.end)}>Usar período sugerido</Button>}
           </div>
           {rolls.isLoading ? <p role="status" className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Carregando ROLs...</p>
@@ -381,23 +417,29 @@ export function FaturamentoPeriodoTab({
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
             <div><p className="font-semibold">{selectedRows.length} ROL(s) selecionado(s)</p><p className="text-sm text-muted-foreground">Total {money.format(selectedTotal)}</p></div>
-            <Button disabled={!selectedRows.length || preparing || !billingConfig || Boolean(billingConfigError) || !["detalhado", "mapa"].includes(client.tipo_relatorio || "detalhado")} onClick={() => void prepareReport()}>
+            <Button disabled={!selectedRows.length || preparing || !billingConfig || Boolean(billingConfigError) || !reportLabel} onClick={() => void prepareReport()}>
               {preparing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileCheck2 className="mr-2 h-4 w-4" />}Conferir relatório
             </Button>
           </div>
-          {!["detalhado", "mapa"].includes(client.tipo_relatorio || "detalhado") && <p role="alert" className="text-sm text-destructive">O modelo de relatório cadastrado precisa ser configurado antes do fechamento.</p>}
+          {!reportLabel && <p role="alert" className="text-sm text-destructive">Modelo de relatório desconhecido ({client.tipo_relatorio}). Selecione um modelo em Clientes → Configuração.</p>}
         </>}
       </section>
     </div>
 
     <Dialog open={Boolean(draft)} onOpenChange={open => { if (!open) setDraft(null); }}>
       <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
-        {draft && <>
+        {draft && previewTable && <>
           <DialogHeader><DialogTitle>Conferir relatório antes de fechar</DialogTitle><DialogDescription>{draft.client.razao_social} · {dateLabel(start)} a {dateLabel(end)} · {draft.rolls.length} ROL(s)</DialogDescription></DialogHeader>
-          <div className="overflow-x-auto rounded-lg border"><table className="w-full text-sm"><thead className="bg-muted"><tr><th className="p-2 text-left">ROL</th><th className="p-2 text-left">Peça ou serviço</th><th className="p-2 text-right">Qtd.</th><th className="p-2 text-right">Valor</th></tr></thead>
-            <tbody>{draft.rolls.flatMap(roll => (draft.itemsByLaunch[roll.lancamento_id || ""] || []).map(item =>
-              <tr key={item.id} className="border-t"><td className="p-2">{roll.numero}</td><td className="p-2">{item.produto_nome}</td><td className="p-2 text-right">{item.quantidade} {item.unidade}</td><td className="p-2 text-right">{money.format(Number(item.subtotal))}</td></tr>
-            ))}</tbody></table></div>
+          {["mapa", "mapa_mensal"].includes(draft.client.tipo_relatorio) && <p className="text-sm">ROLs selecionados: {draft.rolls.map(roll => roll.numero).join(", ")}</p>}
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full text-sm">
+              <caption className="p-2 text-left font-semibold">{billingReportLabel(draft.client.tipo_relatorio)}</caption>
+              <thead className="bg-muted"><tr>{previewTable.headers.map(label => <th key={label} className="whitespace-nowrap p-2 text-left">{label}</th>)}</tr></thead>
+              <tbody>{previewTable.rows.map((row, index) => <tr key={index} className="border-t">
+                {billingReportCells(previewTable, row).map((cell, column) => <td key={column} className="p-2">{cell}</td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>
           <p className="text-right text-lg font-bold">Total a faturar: {money.format(draft.total)}</p>
           {billingConfig?.faturamento_relatorios_ativo && <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => printReport(draft, start, end)}><FileDown className="mr-2 h-4 w-4" />Abrir relatório / salvar PDF</Button><Button variant="outline" onClick={() => downloadCsv(draft, start, end)}>Baixar planilha CSV</Button></div>}
           <div className="space-y-2"><Label htmlFor="billing-note">Observação da fatura (opcional)</Label><Textarea id="billing-note" maxLength={2000} value={note} onChange={event => setNote(event.target.value)} /></div>

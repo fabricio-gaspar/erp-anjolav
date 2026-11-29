@@ -89,6 +89,9 @@ export function ListaOS({ onNovaOS }: ListaOSProps) {
     payment: normalizeOrderDirectoryFilter(searchParams.get("pagamento"), ORDER_REPORT_PAYMENT_FILTERS, "all"),
     dataInicio: normalizeOrderDirectoryDate(searchParams.get("inicio")),
     dataFim: normalizeOrderDirectoryDate(searchParams.get("fim")),
+    prazoInicio: normalizeOrderDirectoryDate(searchParams.get("prazo_de")),
+    prazoFim: normalizeOrderDirectoryDate(searchParams.get("prazo_ate")),
+    somenteDelivery: searchParams.get("modalidade") === "entrega",
   };
   const {
     data: directory,
@@ -129,7 +132,12 @@ export function ListaOS({ onNovaOS }: ListaOSProps) {
       if (updates.dataFim) next.set("fim", updates.dataFim);
       else next.delete("fim");
     }
-    const changesFilter = ["rolStatus", "payment", "dataInicio", "dataFim"]
+    for (const [name, value] of [["prazo_de", updates.prazoInicio], ["prazo_ate", updates.prazoFim],
+      ["modalidade", updates.somenteDelivery === undefined ? undefined : updates.somenteDelivery ? "entrega" : ""]] as const) {
+      if (value) next.set(name, value);
+      else if (value === "") next.delete(name);
+    }
+    const changesFilter = ["rolStatus", "payment", "dataInicio", "dataFim", "prazoInicio", "prazoFim", "somenteDelivery"]
       .some((key) => updates[key as keyof OrderDirectoryFilters] !== undefined);
     if (changesFilter) next.delete("pagina");
     else if (updates.page !== undefined) {
@@ -148,6 +156,9 @@ export function ListaOS({ onNovaOS }: ListaOSProps) {
     payment: "all",
     dataInicio: "",
     dataFim: "",
+    prazoInicio: "",
+    prazoFim: "",
+    somenteDelivery: false,
   });
 
   const exportCurrentPage = () => {
@@ -188,6 +199,10 @@ export function ListaOS({ onNovaOS }: ListaOSProps) {
             <p className="mt-1 text-sm text-muted-foreground">
               Consulte os ROLs por período de entrada, situação e pagamento.
             </p>
+            {(filters.prazoInicio || filters.prazoFim) && <p className="mt-1 text-sm font-medium text-primary">
+              {filters.somenteDelivery ? "Delivery pendente" : "ROLs pendentes"} · prazo {filters.prazoInicio ? `de ${filters.prazoInicio.split("-").reverse().join("/")} ` : ""}
+              {filters.prazoFim ? `até ${filters.prazoFim.split("-").reverse().join("/")}` : ""}
+            </p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={exportCurrentPage} disabled={orders.length === 0} className="h-10 gap-2">

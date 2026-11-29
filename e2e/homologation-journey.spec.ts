@@ -23,7 +23,7 @@ test.describe("jornada de homologação com usuários fictícios", () => {
     await login(page, "/login/pdv", operatorLogin!, operatorPassword!);
     await expect(page).toHaveURL(/\/(pdv|residencial|industrial)/);
     await page.goto("/admin/visao-geral");
-    await expect(page).not.toHaveURL(/\/admin\/visao-geral$/);
+    await expect(page.getByRole("heading", { name: "Acesso não autorizado" })).toBeVisible();
   });
 
   test("administrador consulta as áreas autorizadas", async ({ page }) => {
@@ -37,8 +37,6 @@ test.describe("jornada de homologação com usuários fictícios", () => {
     test.skip(!activeRolNumber, "Exige o número de um ROL fictício ativo em homologação");
     await login(page, "/login/pdv", operatorLogin!, operatorPassword!);
     await page.goto("/pdv/domestico/ordens");
-    await page.getByRole("textbox", { name: "Pesquisar pelo número do pedido ou ROL" })
-      .fill(activeRolNumber!);
     await page.getByRole("button", { name: `Abrir ROL ${activeRolNumber}` }).click();
     await expect(page.getByRole("heading", { name: `ROL ${activeRolNumber}` })).toBeVisible();
     await expect(page.getByText("Itens do pedido")).toBeVisible();
@@ -59,12 +57,14 @@ test.describe("jornada de homologação com usuários fictícios", () => {
 
   test("Estoque e Compras consultam dados e locais sem falha", async ({ page }) => {
     await login(page, "/login/central", adminLogin!, adminPassword!);
-    await page.goto("/pdv/domestico/estoque");
-    await expect(page.getByRole("heading", { name: "Estoque e Compras" })).toBeVisible();
-    for (const name of ["Insumos", "Compras", "Locais e saldos", "Movimentações"]) {
+    await page.goto("/admin/estoque");
+    await expect(page.getByRole("heading", { name: "Estoque", exact: true })).toBeVisible();
+    for (const name of ["Insumos", "Locais e saldos", "Movimentações"]) {
       await page.getByRole("tab", { name }).click();
       await expect(page.getByRole("tab", { name })).toHaveAttribute("data-state", "active");
       await expect(page.getByText(/Não foi possível (consultar|carregar)/)).toHaveCount(0);
     }
+    await page.goto("/admin/suprimentos/compras");
+    await expect(page.getByRole("heading", { name: "Compras", exact: true })).toBeVisible();
   });
 });

@@ -25,11 +25,14 @@ async function renderNotification({
   itemColor = null,
   itemBrand = null,
   itemDamage = null,
+  heldQuantity = 0,
+  expectedStatus = 200,
 } = {}) {
   const reserved = [];
   let handler;
   const item = {
     quantidade: 1,
+    quantidade_retida: heldQuantity,
     preco_unitario: 125,
     subtotal: 125,
     cor_item: itemColor,
@@ -126,7 +129,7 @@ async function renderNotification({
     headers: { authorization: "Bearer fake-token", "content-type": "application/json" },
     body: JSON.stringify({ evento: event, ordem_servico_id: orderId }),
   }));
-  assert.equal(response.status, 200);
+  assert.equal(response.status, expectedStatus);
   return { message: reserved[0]?.message, body: await response.json() };
 }
 
@@ -188,4 +191,10 @@ test("overlong notices fail explicitly instead of silently truncating", async ()
   assert.equal(message, undefined);
   assert.equal(body.success, false);
   assert.equal(body.reason, "MESSAGE_TOO_LONG");
+});
+
+test("a retenção de qualidade bloqueia o aviso de retirada mesmo com posição definida", async () => {
+  const { message, body } = await renderNotification({ event: "rol_pronto_retirada", heldQuantity: 1, expectedStatus: 409 });
+  assert.equal(message, undefined);
+  assert.match(body.error, /qualidade/);
 });

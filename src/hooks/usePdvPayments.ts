@@ -172,9 +172,17 @@ function useInvalidatePdv() {
     queryClient.invalidateQueries({ queryKey: ["pdv-customer-loyalty"] });
     queryClient.invalidateQueries({ queryKey: ["pdv-customer-credit"] });
     queryClient.invalidateQueries({ queryKey: ["pdv-payments"] });
+    queryClient.invalidateQueries({ queryKey: ["accounts-receivable-directory"] });
+    queryClient.invalidateQueries({ queryKey: ["financeiro", "conciliacao"] });
     queryClient.invalidateQueries({ queryKey: ["vendas-do-dia"] });
     queryClient.invalidateQueries({ queryKey: ["lancamentos"] });
     queryClient.invalidateQueries({ queryKey: ["faturas"] });
+    queryClient.invalidateQueries({ queryKey: ["billing-period-clients"] });
+    queryClient.invalidateQueries({ queryKey: ["billing-period-rolls"] });
+    queryClient.invalidateQueries({ queryKey: ["itens-disponibilizacao-dia"] });
+    queryClient.invalidateQueries({ queryKey: ["lista-dia-rols"] });
+    queryClient.invalidateQueries({ queryKey: ["agenda-rols-programados"] });
+    queryClient.invalidateQueries({ queryKey: ["producao-rols-do-dia"] });
     queryClient.invalidateQueries({ queryKey: ["pdv-capacity"] });
   };
 }

@@ -6,10 +6,12 @@ export type ReceivableOriginFilter =
   | "pdv_loja"
   | "pdv_industrial"
   | "asaas"
-  | "manual";
+  | "manual"
+  | "contrato";
 
 export type ReceivableStatusFilter =
   | "todos"
+  | "aberto"
   | "pendente"
   | "atrasado"
   | "parcial"
@@ -19,11 +21,32 @@ export type ReceivableStatusFilter =
 
 export type PayableStatusFilter =
   | "todos"
+  | "aberto"
   | "pendente"
   | "atrasado"
   | "parcial"
   | "pago"
   | "cancelado";
+
+export function parseFinancialDocumentId(value: string | null | undefined) {
+  return value && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value) ? value : undefined;
+}
+
+export function receivableDocument(receivable: {
+  fatura_id?: string | null;
+  rol_id?: string | null;
+  origem_operacao?: string | null;
+}) {
+  const invoiceId = parseFinancialDocumentId(receivable.fatura_id);
+  const orderId = parseFinancialDocumentId(receivable.rol_id);
+  if (!invoiceId && !orderId) return null;
+  const path = invoiceId ? "/admin/financeiro/lancamentos" : "/admin/operacoes/ordens";
+  const params = new URLSearchParams(invoiceId ? { tab: "faturas", fatura: invoiceId } : { id: orderId! });
+  if (receivable.origem_operacao === "industrial" || receivable.origem_operacao === "domestico") {
+    params.set("operacao", receivable.origem_operacao);
+  }
+  return { path, href: `${path}?${params}`, label: invoiceId ? "Abrir fatura" : "Abrir ROL" };
+}
 
 export function normalizeFinancialAccountPage(value: string | null): number {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -43,19 +66,19 @@ export function normalizeFinancialAccountDate(value: string | null): string | un
 }
 
 export function normalizeReceivableOrigin(value: string | null): ReceivableOriginFilter {
-  return ["fatura", "pdv_loja", "pdv_industrial", "asaas", "manual"].includes(value ?? "")
+  return ["fatura", "pdv_loja", "pdv_industrial", "asaas", "manual", "contrato"].includes(value ?? "")
     ? value as ReceivableOriginFilter
     : "todos";
 }
 
 export function normalizeReceivableStatus(value: string | null): ReceivableStatusFilter {
-  return ["pendente", "atrasado", "parcial", "recebido", "cancelado", "estornado"].includes(value ?? "")
+  return ["aberto", "pendente", "atrasado", "parcial", "recebido", "cancelado", "estornado"].includes(value ?? "")
     ? value as ReceivableStatusFilter
     : "todos";
 }
 
 export function normalizePayableStatus(value: string | null): PayableStatusFilter {
-  return ["pendente", "atrasado", "parcial", "pago", "cancelado"].includes(value ?? "")
+  return ["aberto", "pendente", "atrasado", "parcial", "pago", "cancelado"].includes(value ?? "")
     ? value as PayableStatusFilter
     : "todos";
 }

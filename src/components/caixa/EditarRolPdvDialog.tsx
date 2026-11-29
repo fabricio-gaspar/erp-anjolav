@@ -210,7 +210,7 @@ export function EditarRolPdvDialog({ open, onOpenChange, ordem, onSaved }: Edita
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] w-[calc(100vw-1rem)] max-w-5xl overflow-y-auto">
+      <DialogContent className="max-h-[92vh] w-[calc(100%-1rem)] max-w-5xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Editar ROL {ordem?.numero}</DialogTitle>
           <DialogDescription>

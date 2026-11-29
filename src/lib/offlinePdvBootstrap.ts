@@ -1,9 +1,10 @@
+import { fetchClientAddresses } from "@/lib/clientAddressCatalog";
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import type { Cliente, ConfiguracaoPagamentoCliente, EnderecoCliente } from "@/hooks/useClientes";
+import type { ConfiguracaoPagamentoCliente } from "@/hooks/useClientes";
 import type { PrecoEspecialComProduto, Produto } from "@/hooks/useProdutos";
 import { getAllowedProductUnits } from "@/lib/workspaceScope";
-import { clientClassificationValuesForArea } from "@/lib/operations";
+import { clientCatalogQuery } from "@/lib/clientCatalogQuery";
 
 const PAGE_SIZE = 500;
 
@@ -67,13 +68,7 @@ export async function refreshOfflinePdvPackage(input: {
   const allowedUnits = getAllowedProductUnits(area);
 
   const [clients, products, specialPrices, paymentConfigurations] = await Promise.all([
-    fetchAllPages<Cliente>((from, to) => offlineDb
-      .from<Cliente>("clientes")
-      .select("*")
-      .eq("tenant_id", tenantId)
-      .in("classificacao", clientClassificationValuesForArea(area))
-      .order("razao_social")
-      .range(from, to) as unknown as PageResult<Cliente>),
+    queryClient.fetchQuery(clientCatalogQuery(userId, tenantId, area)),
     fetchAllPages<Produto>((from, to) => {
       let query = offlineDb
         .from<Produto>("produtos")
@@ -96,24 +91,7 @@ export async function refreshOfflinePdvPackage(input: {
   ]);
 
   const activeClients = clients.filter((client) => client.ativo);
-  // Cada consulta avalia a política de acesso apenas para um grupo pequeno de
-  // clientes desta operação, evitando varrer todos os endereços a cada página.
-  const addresses: EnderecoCliente[] = [];
-  for (let start = 0; start < activeClients.length; start += 200) {
-    const groups = Array.from({ length: 4 }, (_, group) =>
-      activeClients.slice(start + group * 50, start + (group + 1) * 50).map((client) => client.id),
-    ).filter((ids) => ids.length > 0);
-    const pages = await Promise.all(groups.map((ids) => fetchAllPages<EnderecoCliente>((from, to) => offlineDb
-      .from<EnderecoCliente>("enderecos_clientes")
-      .select("*")
-      .eq("tenant_id", tenantId)
-      .in("cliente_id", ids)
-      .order("ativo", { ascending: false })
-      .order("principal", { ascending: false })
-      .order("updated_at", { ascending: false })
-      .range(from, to) as unknown as PageResult<EnderecoCliente>)));
-    addresses.push(...pages.flat());
-  }
+  const addresses = await fetchClientAddresses(tenantId, activeClients.map((client) => client.id));
   const allowedClientIds = new Set(activeClients.map((client) => client.id));
   const scopedPrices = specialPrices.filter((price) => allowedClientIds.has(price.cliente_id));
   const scopedConfigurations = paymentConfigurations.filter((configuration) => allowedClientIds.has(configuration.cliente_id));
@@ -122,7 +100,6 @@ export async function refreshOfflinePdvPackage(input: {
   const addressByClient = groupByClient(scopedAddresses);
   const configurationByClient = new Map(scopedConfigurations.map((configuration) => [configuration.cliente_id, configuration]));
 
-  queryClient.setQueryData(["clientes", userId, tenantId, area], clients);
   queryClient.setQueryData(["produtos", userId, tenantId, area], products);
   for (const client of activeClients) {
     queryClient.setQueryData(["precos_especiais", userId, tenantId, client.id], priceByClient.get(client.id) ?? []);

@@ -501,7 +501,7 @@ function PagamentoModalForm({
                 disabled={isEntry}
                 onClick={() => { setPagoAgora(false); setFormaPagamento(null); }}
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                   !pagoAgora
                     ? "border-primary bg-primary/5"
                     : "border-muted hover:border-muted-foreground/30",
@@ -528,7 +528,7 @@ function PagamentoModalForm({
                 disabled={!canReceivePayments}
                 onClick={() => setPagoAgora(true)}
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                   pagoAgora
                     ? "border-primary bg-primary/5"
                     : "border-muted hover:border-muted-foreground/30",
@@ -570,7 +570,7 @@ function PagamentoModalForm({
                       }
                     }}
                     className={cn(
-                      "flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 transition-all disabled:cursor-not-allowed disabled:opacity-50",
+                      "flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                       formaPagamento === forma.value
                         ? "border-primary bg-primary/5 text-primary"
                         : "border-muted hover:border-muted-foreground/30"

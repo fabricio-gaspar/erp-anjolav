@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   AlertCircle,
@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CreditCard,
   DollarSign,
+  ExternalLink,
   Download,
   FileText,
   Loader2,
@@ -41,6 +42,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useNavigationAccess } from "@/hooks/usePermissoesUsuario";
+import { getAdminPermissionRoute } from "@/lib/adminRoutes";
 import { NovaCobrancaModal } from "@/components/cobrancas/NovaCobrancaModal";
 import {
   useContasReceberUnificado,
@@ -56,6 +59,7 @@ import {
   normalizeFinancialAccountPage,
   normalizeReceivableOrigin,
   normalizeReceivableStatus,
+  receivableDocument,
   type ReceivableOriginFilter,
   type ReceivableStatusFilter,
 } from "@/lib/financialAccountDirectory";
@@ -66,14 +70,7 @@ const origemLabel: Record<OrigemReceita, { label: string; icon: LucideIcon; clas
   pdv_industrial: { label: "PDV Industrial", icon: Store, className: "border-blue-200 bg-blue-50 text-blue-700" },
   asaas: { label: "Cobrança Asaas", icon: CreditCard, className: "border-purple-200 bg-purple-50 text-purple-700" },
   manual: { label: "Manual", icon: Receipt, className: "border-slate-200 bg-slate-50 text-slate-700" },
-};
-
-const EMPTY_SUMMARY = {
-  quantidade: 0,
-  quantidade_aberta: 0,
-  quantidade_recebida: 0,
-  valor_aberto: 0,
-  valor_recebido: 0,
+  contrato: { label: "Contrato", icon: FileText, className: "border-slate-200 bg-slate-50 text-slate-700" },
 };
 
 function formatDate(value: string | null) {
@@ -108,7 +105,7 @@ function receivableDescription(description: string) {
   return description.replace(/\bOrdem de Serviço\b/gi, "ROL").replace(/\bOS\b/gi, "ROL");
 }
 
-function ReceivableMobileCard({ account }: { account: ContaReceberUnificada }) {
+function ReceivableMobileCard({ account, documentAction }: { account: ContaReceberUnificada; documentAction?: ReactNode }) {
   const origin = originInfo(account.origem);
   const OriginIcon = origin.icon;
   const balance = Math.max(Number(account.valor) - Number(account.valor_recebido), 0);
@@ -137,12 +134,26 @@ function ReceivableMobileCard({ account }: { account: ContaReceberUnificada }) {
           <dd className="mt-1 font-black text-amber-700">R$ {formatNumberToCurrency(balance)}</dd>
         </div>
       </dl>
+      {documentAction && <div className="mt-3">{documentAction}</div>}
     </article>
   );
 }
 
-const ContasReceberContent = () => {
+const ContasReceberContent = ({ area }: { area?: "central" | "residencial" | "industrial" }) => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const inAdmin = pathname.startsWith("/admin/");
+  const access = useNavigationAccess();
+  const renderDocument = (account: ContaReceberUnificada) => {
+    const document = receivableDocument(account);
+    if (!document) return <span className="text-xs text-muted-foreground">Sem fatura ou ROL vinculado</span>;
+    if (access.isLoading) return <span className="text-xs text-muted-foreground">Verificando acesso…</span>;
+    const route = getAdminPermissionRoute(document.path);
+    if (!route || !access.canAccessRoute(route)) return <span className="text-xs text-muted-foreground">Acesso ao documento restrito</span>;
+    return <Button asChild variant="outline" size="sm" className="gap-1.5 whitespace-nowrap">
+      <Link to={document.href}>{document.label}<ExternalLink aria-hidden="true" className="h-3.5 w-3.5" /></Link>
+    </Button>;
+  };
   const [showNovaCobranca, setShowNovaCobranca] = useState(false);
   const search = searchParams.get("receber_q") ?? "";
   const deferredSearch = useDeferredValue(search);
@@ -161,10 +172,11 @@ const ContasReceberContent = () => {
     dataInicio: startDate,
     dataFim: endDate,
     enabled: periodIsValid,
+    area,
   });
   const accounts = data?.items ?? [];
   const total = data?.total ?? 0;
-  const summary = data?.summary ?? EMPTY_SUMMARY;
+  const summary = !error && periodIsValid ? data?.summary : undefined;
   const totalPages = Math.max(1, Math.ceil(total / FINANCIAL_ACCOUNT_PAGE_SIZE));
   const firstVisible = total === 0 ? 0 : (page - 1) * FINANCIAL_ACCOUNT_PAGE_SIZE + 1;
   const lastVisible = Math.min(page * FINANCIAL_ACCOUNT_PAGE_SIZE, total);
@@ -231,8 +243,8 @@ const ContasReceberContent = () => {
           <Card className="flex min-h-28 items-center justify-between p-4">
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">A receber</p>
-              <p className="mt-1 truncate text-2xl font-black text-amber-700">R$ {formatNumberToCurrency(summary.valor_aberto)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{summary.quantidade_aberta} título(s) · recorte filtrado</p>
+              <p className="mt-1 truncate text-2xl font-black text-amber-700">{summary ? `R$ ${formatNumberToCurrency(summary.valor_aberto)}` : "—"}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{summary ? `${summary.quantidade_aberta} título(s) · recorte filtrado` : "Total indisponível"}</p>
             </div>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-700">
               <DollarSign className="h-5 w-5" />
@@ -241,8 +253,8 @@ const ContasReceberContent = () => {
           <Card className="flex min-h-28 items-center justify-between p-4">
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Recebido</p>
-              <p className="mt-1 truncate text-2xl font-black text-success">R$ {formatNumberToCurrency(summary.valor_recebido)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{summary.quantidade_recebida} título(s) · recorte filtrado</p>
+              <p className="mt-1 truncate text-2xl font-black text-success">{summary ? `R$ ${formatNumberToCurrency(summary.valor_recebido)}` : "—"}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{summary ? `${summary.quantidade_recebida} título(s) · recorte filtrado` : "Total indisponível"}</p>
             </div>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-success/10 text-success">
               <CheckCircle className="h-5 w-5" />
@@ -289,12 +301,14 @@ const ContasReceberContent = () => {
                 <SelectItem value="pdv_industrial">PDV Industrial</SelectItem>
                 <SelectItem value="asaas">Asaas</SelectItem>
                 <SelectItem value="manual">Manual</SelectItem>
+                <SelectItem value="contrato">Contrato</SelectItem>
               </SelectContent>
             </Select>
             <Select value={status} onValueChange={(value) => updateFilters({ status: value as ReceivableStatusFilter })}>
               <SelectTrigger className="min-h-11" aria-label="Filtrar contas a receber por situação"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todas as situações</SelectItem>
+                <SelectItem value="aberto">Em aberto</SelectItem>
                 <SelectItem value="pendente">Pendentes</SelectItem>
                 <SelectItem value="atrasado">Atrasadas</SelectItem>
                 <SelectItem value="parcial">Parciais</SelectItem>
@@ -358,6 +372,7 @@ const ContasReceberContent = () => {
                       <TableHead>Descrição</TableHead><TableHead>Cliente</TableHead><TableHead>Origem</TableHead>
                       <TableHead className="text-right">Valor</TableHead><TableHead className="text-right">Saldo</TableHead>
                       <TableHead>Vencimento</TableHead><TableHead>Situação</TableHead>
+                      {inAdmin && <TableHead>Documento</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -374,6 +389,7 @@ const ContasReceberContent = () => {
                           <TableCell className="text-right font-semibold text-amber-700">R$ {formatNumberToCurrency(balance)}</TableCell>
                           <TableCell>{formatDate(account.data_vencimento)}</TableCell>
                           <TableCell><StatusBadge variant={statusVariant(account.status)}>{statusLabel(account.status)}</StatusBadge></TableCell>
+                          {inAdmin && <TableCell>{renderDocument(account)}</TableCell>}
                         </TableRow>
                       );
                     })}
@@ -381,7 +397,7 @@ const ContasReceberContent = () => {
                 </Table>
               </div>
               <div className="space-y-3 p-4 lg:hidden">
-                {accounts.map(account => <ReceivableMobileCard key={`${account.origem}-${account.id}`} account={account} />)}
+                {accounts.map(account => <ReceivableMobileCard key={`${account.origem}-${account.id}`} account={account} documentAction={inAdmin ? renderDocument(account) : undefined} />)}
               </div>
             </>
           )}

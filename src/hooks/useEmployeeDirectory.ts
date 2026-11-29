@@ -10,6 +10,7 @@ import {
 import type { Funcionario } from "./useFuncionarios";
 
 interface UseEmployeeDirectoryOptions {
+  accountsOnly?: boolean;
   page: number;
   pageSize: number;
   search: string;
@@ -27,6 +28,7 @@ export interface EmployeeDirectoryPage {
 export function useEmployeeDirectory({
   page,
   pageSize,
+  accountsOnly = false,
   search,
   status,
   department,
@@ -42,6 +44,7 @@ export function useEmployeeDirectory({
       session?.user.id,
       activeTenant?.id,
       activeArea,
+      accountsOnly,
       range.page,
       range.pageSize,
       searchFilter,
@@ -62,6 +65,7 @@ export function useEmployeeDirectory({
         .order("id")
         .range(range.from, range.to);
 
+      if (accountsOnly) query = query.not("user_id", "is", null);
       if (status !== "all") query = query.eq("ativo", status === "active");
       if (department !== "all") query = query.eq("departamento", department);
       if (searchFilter) query = query.or(searchFilter);
@@ -79,22 +83,25 @@ export function useEmployeeDirectory({
   });
 }
 
-export function useEmployeeDirectorySummary() {
+export function useEmployeeDirectorySummary(accountsOnly = false) {
   const { activeTenant, session } = useAuth();
   const { activeArea } = useWorkspace();
 
   return useQuery({
-    queryKey: ["employee-directory-summary", session?.user.id, activeTenant?.id, activeArea],
+    queryKey: ["employee-directory-summary", session?.user.id, activeTenant?.id, activeArea, accountsOnly],
     enabled: Boolean(session?.user.id && activeTenant?.id),
     queryFn: async () => {
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para resumir funcionários");
       }
 
-      const base = () => supabase
+      const base = () => {
+        const query = supabase
         .from("funcionarios")
         .select("id", { count: "exact", head: true })
         .filter("tenant_id", "eq", activeTenant.id);
+        return accountsOnly ? query.not("user_id", "is", null) : query;
+      };
       const [totalResult, activeResult] = await Promise.all([
         base(),
         base().eq("ativo", true),

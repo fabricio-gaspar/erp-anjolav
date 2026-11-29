@@ -49,8 +49,12 @@ export default defineConfig(({ mode }) => ({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        navigateFallback: "/index.html",
+        // Online navigations must reach the current deployment before using the offline shell.
+        navigateFallback: null,
+        directoryIndex: null,
         globPatterns: ["**/*.{js,css,html,ico,svg,png,webp,woff,woff2}"],
+        // Online vector maps are cached on use. The offline counter remains precached.
+        globIgnores: ["**/assets/maplibre-*", "**/assets/vectorMapLayer-*"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         runtimeCaching: [
           {
@@ -63,8 +67,9 @@ export default defineConfig(({ mode }) => ({
             urlPattern: ({ request }) => request.mode === "navigate",
             handler: "NetworkFirst",
             options: {
-              cacheName: "anjolav-navigation-v2",
-              networkTimeoutSeconds: 10,
+              cacheName: "anjolav-navigation-v3",
+              networkTimeoutSeconds: 3,
+              precacheFallback: { fallbackURL: "/index.html" },
               expiration: { maxEntries: 40, maxAgeSeconds: 24 * 60 * 60 },
               cacheableResponse: { statuses: [0, 200] },
             },
@@ -103,8 +108,10 @@ export default defineConfig(({ mode }) => ({
     manifest: true,
     rollupOptions: {
       output: {
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "react-vendor";
           if (id.includes("maplibre-gl")) return "maplibre";
           if (id.includes("leaflet")) return "maps";
           if (id.includes("recharts")) return "charts";

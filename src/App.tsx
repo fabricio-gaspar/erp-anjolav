@@ -34,9 +34,11 @@ const Produtos = lazy(() => import("./pages/Produtos"));
 const FluxoProducao = lazy(() => import("./pages/FluxoProducao"));
 const OrdensServico = lazy(() => import("./pages/OrdensServico"));
 const Agenda = lazy(() => import("./pages/Agenda"));
+const AdminDelivery = lazy(() => import("./pages/AdminDelivery"));
 const CaixaPDV = lazy(() => import("./pages/CaixaPDV"));
 const PdvModuleHub = lazy(() => import("./pages/PdvModuleHub"));
 const PdvReportsHub = lazy(() => import("./pages/PdvReportsHub"));
+const PdvCashCustomerReport = lazy(() => import("./pages/PdvCashCustomerReport"));
 const AdminReportsHub = lazy(() => import("./pages/AdminReportsHub"));
 const Lancamentos = lazy(() => import("./pages/Lancamentos"));
 const DashboardFinanceiro = lazy(() => import("./pages/DashboardFinanceiro"));
@@ -52,11 +54,11 @@ const NotFound = lazy(() => import("./pages/NotFound"));
 const PortalCliente = lazy(() => import("./pages/PortalCliente"));
 const Fornecedores = lazy(() => import("./pages/Fornecedores"));
 const Estoque = lazy(() => import("./pages/Estoque"));
+const AdminPurchases = lazy(() => import("./pages/AdminPurchases"));
 const HistoricoCaixas = lazy(() => import("./pages/HistoricoCaixas"));
 const AgendaEventos = lazy(() => import("./pages/AgendaEventos"));
 const RelatorioKilometragem = lazy(() => import("./pages/RelatorioKilometragem"));
 const RelatorioMensal = lazy(() => import("./pages/RelatorioMensal"));
-const Auditoria = lazy(() => import("./pages/Auditoria"));
 const AdministracaoSaas = lazy(() => import("./pages/AdministracaoSaas"));
 
 function ThemeLoader({ children }: { children: React.ReactNode }) {
@@ -79,7 +81,7 @@ const ROUTE_COMPONENTS = {
   "/central/relatorios/quilometragem": RelatorioKilometragem,
   "/central/relatorios/mensal": RelatorioMensal,
   "/central/configuracoes": Configuracoes,
-  "/central/auditoria": Auditoria,
+  "/central/auditoria": Configuracoes,
   "/central/administracao-saas": AdministracaoSaas,
   "/industrial": Dashboard,
   "/industrial/clientes": Clientes,
@@ -113,6 +115,7 @@ const ADMIN_ROUTE_COMPONENTS: Record<AdminRoutePath, LazyExoticComponent<Compone
   "/admin/cadastros/produtos": Produtos,
   "/admin/cadastros/fornecedores": Fornecedores,
   "/admin/operacoes/agenda": Agenda,
+  "/admin/operacoes/delivery": AdminDelivery,
   "/admin/operacoes/ordens": OrdensServico,
   "/admin/operacoes/producao": FluxoProducao,
   "/admin/financeiro": DashboardFinanceiro,
@@ -122,11 +125,15 @@ const ADMIN_ROUTE_COMPONENTS: Record<AdminRoutePath, LazyExoticComponent<Compone
   "/admin/financeiro/contas-pagar": Contas,
   "/admin/financeiro/caixas": HistoricoCaixas,
   "/admin/estoque": Estoque,
+  "/admin/suprimentos/compras": AdminPurchases,
   "/admin/relatorios": RelatorioMensal,
   "/admin/relatorios/central": AdminReportsHub,
   "/admin/relatorios/quilometragem": RelatorioKilometragem,
   "/admin/configuracoes": Configuracoes,
-  "/admin/auditoria": Auditoria,
+  "/admin/permissoes": Configuracoes,
+  "/admin/comunicacoes": Configuracoes,
+  "/admin/manutencao": Configuracoes,
+  "/admin/auditoria": Configuracoes,
   "/admin/plataforma": AdministracaoSaas,
 };
 
@@ -164,6 +171,8 @@ const PDV_OPERATIONAL_ROUTES = [
   { area: "industrial", path: "/pdv/industrial/estoque", title: "Estoque", requiredModule: ["produtos"], Page: Estoque },
   { area: "residencial", path: "/pdv/domestico/relatorios", title: "Relatórios", requiredModule: ["relatorios"], Page: PdvReportsHub },
   { area: "industrial", path: "/pdv/industrial/relatorios", title: "Relatórios", requiredModule: ["relatorios"], Page: PdvReportsHub },
+  { area: "residencial", path: "/pdv/domestico/relatorios/caixa-por-cliente", title: "Caixa por cliente", requiredModule: ["caixa", "faturamento", "relatorios"], Page: PdvCashCustomerReport },
+  { area: "industrial", path: "/pdv/industrial/relatorios/caixa-por-cliente", title: "Caixa por cliente", requiredModule: ["caixa", "faturamento", "relatorios"], Page: PdvCashCustomerReport },
   { area: "residencial", path: "/pdv/domestico/relatorios/caixa", title: "Relatórios de caixa", requiredModule: ["relatorios"], Page: HistoricoCaixas },
   { area: "industrial", path: "/pdv/industrial/relatorios/caixa", title: "Relatórios de caixa", requiredModule: ["relatorios"], Page: HistoricoCaixas },
   { area: "residencial", path: "/pdv/domestico/relatorios/quilometragem", title: "Quilometragem", requiredModule: ["relatorios"], Page: RelatorioKilometragem },
@@ -200,6 +209,7 @@ function requiresPlatformAdmin(route: AppRouteDefinition): boolean {
 }
 
 function AuthorizedRouteRedirect({ redirect }: { redirect?: LegacyRouteRedirect }) {
+  const { search, hash } = useLocation();
   const {
     isError,
     isLoading,
@@ -235,7 +245,8 @@ function AuthorizedRouteRedirect({ redirect }: { redirect?: LegacyRouteRedirect 
     );
   }
 
-  return <Navigate to={destination} replace />;
+  const target = destination === "/central/configuracoes" ? { pathname: destination, search, hash } : destination;
+  return <Navigate to={target} replace />;
 }
 
 function WorkspaceRootRedirect({ preferPdv = false }: { preferPdv?: boolean }) {
@@ -306,7 +317,9 @@ const App = () => (
                   element={(
                     <ProtectedRoute requiredArea={area} requiredModule={requiredModule}>
                       <PdvModuleDialog title={title} operation={area}>
-                        <Page />
+                        <Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">Carregando {title.toLocaleLowerCase("pt-BR")}…</p>}>
+                          <Page />
+                        </Suspense>
                       </PdvModuleDialog>
                     </ProtectedRoute>
                   )}

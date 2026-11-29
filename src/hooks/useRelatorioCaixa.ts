@@ -147,7 +147,7 @@ export const useRelatorioPecas = (startDate: Date, endDate: Date) => {
         .select(`
           id,
           data_retirada,
-          itens_ordem_servico (quantidade)
+          itens_ordem_servico!tenant_fk_f8f4dd073af7bcbca3f5(quantidade)
         `)
         .filter("tenant_id", "eq", activeTenant.id)
         .gte("data_retirada", format(startDate, "yyyy-MM-dd"))
@@ -161,7 +161,7 @@ export const useRelatorioPecas = (startDate: Date, endDate: Date) => {
         .select(`
           id,
           data_entrega,
-          itens_ordem_servico (quantidade)
+          itens_ordem_servico!tenant_fk_f8f4dd073af7bcbca3f5(quantidade)
         `)
         .filter("tenant_id", "eq", activeTenant.id)
         .not("data_entrega", "is", null)

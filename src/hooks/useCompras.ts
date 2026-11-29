@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { createIdempotencyKey } from "@/lib/idempotency";
+import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 
 // As tabelas deste pacote nasceram depois do snapshot de tipos legado. O banco
@@ -292,20 +293,31 @@ interface UseEstoqueLocaisOptions {
 
 export function useEstoqueLocais(options: UseEstoqueLocaisOptions = {}) {
   const queryClient = useQueryClient();
+  const { activeTenant, user } = useAuth();
+  const includeBalances = options.includeBalances !== false;
   const query = useQuery<{ locais: EstoqueLocal[]; saldos: EstoqueSaldo[] }>({
-    queryKey: ["estoque-locais", options.includeBalances !== false],
-    enabled: options.enabled !== false,
-    queryFn: async () => {
-      const locationsResult = await purchasingDb.from("estoque_locais").select("*").order("nome");
-      throwIfError(locationsResult.error);
-      const balancesResult = options.includeBalances === false
-        ? { data: [], error: null }
-        : await purchasingDb.from("estoque_saldos").select("*").order("updated_at", { ascending: false });
-      throwIfError(balancesResult.error);
-      return {
-        locais: (locationsResult.data || []) as EstoqueLocal[],
-        saldos: (balancesResult.data || []) as EstoqueSaldo[],
-      };
+    queryKey: ["estoque-locais", activeTenant?.id, user?.id, includeBalances],
+    enabled: options.enabled !== false && Boolean(activeTenant && user),
+    queryFn: async ({ signal }) => {
+      if (!activeTenant || !user) throw new Error("Selecione a empresa para consultar o estoque.");
+      const tenantId = activeTenant.id;
+      const pageSize = 500;
+      async function readPages<T>(load: (offset: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+        const rows: T[] = [];
+        for (let offset = 0; ; offset += pageSize) {
+          const { data, error } = await load(offset);
+          throwIfError(error);
+          rows.push(...(data ?? []));
+          if (!data || data.length < pageSize) return rows;
+        }
+      }
+      const [locais, saldos] = await Promise.all([
+        readPages(offset => supabase.from("estoque_locais").select("*").eq("tenant_id", tenantId)
+          .order("nome").order("id").range(offset, offset + pageSize - 1).abortSignal(signal)),
+        includeBalances ? readPages(offset => supabase.from("estoque_saldos").select("*").eq("tenant_id", tenantId)
+          .order("estoque_local_id").order("estoque_produto_id").range(offset, offset + pageSize - 1).abortSignal(signal)) : [],
+      ]);
+      return { locais, saldos };
     },
   });
 

@@ -81,6 +81,12 @@ export function parseCustomerPaymentTerms(config?: CustomerPaymentConfig | null)
   };
 }
 
+export function industrialClosingDescription(frequency: string, day: number | null) {
+  if (frequency === "mensal" && day === 1) return "Mês completo, com conferência no primeiro dia útil do mês seguinte.";
+  if (frequency === "quinzenal" && day === 16) return "Dias 1 a 15 com conferência no dia 16. Do dia 16 ao fim do mês, no primeiro dia útil do mês seguinte.";
+  return null;
+}
+
 export function customerPaymentTermsLabels(terms: CustomerPaymentTerms) {
   return {
     condition: terms.conditionConfigured ? PAYMENT_CONDITION_LABELS[terms.condition] : "Não configurada — pagamento na retirada",

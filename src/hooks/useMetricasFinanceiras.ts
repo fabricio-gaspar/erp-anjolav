@@ -10,18 +10,22 @@ export const useMetricasFinanceirasResumo = () => {
       const ultimoDiaMes = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0).toISOString();
 
       // Receitas (Faturas pagas ou enviadas no mês)
-      const { data: faturas } = await supabase
+      const { data: faturas, error: erroFaturas } = await supabase
         .from("faturas")
         .select("valor_total")
         .gte("data_vencimento", primeiroDiaMes)
         .lte("data_vencimento", ultimoDiaMes);
 
+      if (erroFaturas) throw erroFaturas;
+
       // Despesas (Contas pagar pagas ou pendentes no mês)
-      const { data: contasPagar } = await supabase
+      const { data: contasPagar, error: erroContas } = await supabase
         .from("contas_pagar")
         .select("valor")
-        .gte("data_vencimento", primeiroDiaMes)
-        .lte("data_vencimento", ultimoDiaMes);
+        .gte("vencimento", primeiroDiaMes.slice(0, 10))
+        .lte("vencimento", ultimoDiaMes.slice(0, 10));
+
+      if (erroContas) throw erroContas;
 
       const receitas = faturas?.reduce((acc, f) => acc + Number(f.valor_total), 0) || 0;
       const despesas = contasPagar?.reduce((acc, c) => acc + Number(c.valor), 0) || 0;

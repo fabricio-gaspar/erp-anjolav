@@ -21,6 +21,9 @@ export interface OrderDirectoryFilters {
   payment: OrderReportPaymentFilter;
   dataInicio: string;
   dataFim: string;
+  prazoInicio?: string;
+  prazoFim?: string;
+  somenteDelivery?: boolean;
 }
 
 export function normalizeOrderDirectoryPage(value: string | number | null | undefined): number {
@@ -69,6 +72,7 @@ export function hasActiveOrderDirectoryFilters(filters: OrderDirectoryFilters): 
     filters.rolStatus !== "all"
     || filters.payment !== "all"
     || filters.dataInicio
-    || filters.dataFim,
+    || filters.dataFim
+    || filters.prazoInicio || filters.prazoFim || filters.somenteDelivery,
   );
 }

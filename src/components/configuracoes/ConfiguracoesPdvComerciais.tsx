@@ -57,7 +57,7 @@ export function ConfiguracoesPdvComerciais() {
           <h2 className="text-lg font-bold">Regras comerciais do PDV</h2>
           <p className="mt-1 text-sm text-muted-foreground">Configure a urgência e a taxa de delivery por operação. O cálculo por KM usa a distância em linha reta entre a empresa e o endereço do cliente.</p>
         </div>
-        <select value={area} onChange={(event) => setArea(event.target.value as typeof area)} className="h-10 rounded-md border bg-background px-3 text-sm font-semibold">
+        <select aria-label="Operação das regras comerciais" value={area} onChange={(event) => setArea(event.target.value as typeof area)} className="h-10 rounded-md border bg-background px-3 text-sm font-semibold">
           <option value="residencial">Doméstico</option>
           <option value="industrial">Industrial</option>
         </select>
@@ -66,12 +66,12 @@ export function ConfiguracoesPdvComerciais() {
       {isLoading ? <p className="mt-5 text-sm text-muted-foreground">Carregando regras…</p> : isError ? (
         <div className="mt-5 space-y-2"><p className="text-sm text-destructive">Não foi possível carregar as regras comerciais.</p><Button variant="outline" onClick={() => void refetch()}>Tentar novamente</Button></div>
       ) : (
-        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <div className="operational-fields">
           <div className="space-y-2"><Label htmlFor="pdv-urgency-percentage">Lavagem Expressa (%)</Label><Input id="pdv-urgency-percentage" inputMode="decimal" value={urgency} onChange={(event) => setUrgency(event.target.value)} /><p className="text-xs text-muted-foreground">Aplicada automaticamente ao selecionar Lavagem Expressa no ROL.</p></div>
           <div className="space-y-2"><Label htmlFor="pdv-delivery-model">Cobrança do delivery</Label><select id="pdv-delivery-model" value={deliveryModel} onChange={(event) => setDeliveryModel(event.target.value as typeof deliveryModel)} className="h-10 w-full rounded-md border bg-background px-3 text-sm"><option value="fixo">Valor fixo por entrega</option><option value="km">Valor por quilômetro (linha reta)</option></select><p className="text-xs text-muted-foreground">Aplicada somente no modo Delivery. Retirada no balcão e coleta não recebem taxa.</p></div>
           <div className="space-y-2"><Label htmlFor="pdv-delivery-base-fee">Taxa base por entrega (R$)</Label><Input id="pdv-delivery-base-fee" inputMode="decimal" value={deliveryBaseFee} onChange={(event) => setDeliveryBaseFee(event.target.value)} /><p className="text-xs text-muted-foreground">Valor adicional por entrega; use zero para cobrar somente por KM.</p></div>
           <div className="space-y-2"><Label htmlFor="pdv-delivery-fee-per-km">Valor por KM (R$)</Label><Input id="pdv-delivery-fee-per-km" inputMode="decimal" value={deliveryFeePerKm} onChange={(event) => setDeliveryFeePerKm(event.target.value)} disabled={deliveryModel === "fixo"} /><p className="text-xs text-muted-foreground">Tarifa aplicada à distância em linha reta. É obrigatória no modo por KM.</p></div>
-          <div className="sm:col-span-2"><Button onClick={() => void submit()} disabled={save.isPending}>{save.isPending ? "Salvando…" : "Salvar regras da operação"}</Button></div>
+          <div className="operational-footer"><Button onClick={() => void submit()} disabled={save.isPending}>{save.isPending ? "Salvando…" : "Salvar regras da operação"}</Button></div>
         </div>
       )}
     </section>

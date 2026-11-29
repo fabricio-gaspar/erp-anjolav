@@ -166,7 +166,7 @@ export function PdvFulfillmentPanel({
               ) : (
                 <div className="mt-2 space-y-2">
                   <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                    <span className={cn("block h-full rounded-full transition-[width]", isOverCapacity ? "bg-destructive" : isAtCapacity ? "bg-warning" : "bg-primary")} style={{ width: `${capacityProgress}%` }} />
+                    <span className={cn("block h-full rounded-full", isOverCapacity ? "bg-destructive" : isAtCapacity ? "bg-warning" : "bg-primary")} style={{ width: `${capacityProgress}%` }} />
                   </div>
                   <p className="flex items-baseline gap-2 text-sm text-muted-foreground">
                     <strong aria-label={`Capacidade já agendada para ${format(settings.deliveryDate, "dd/MM/yyyy")}: ${formatCarga(capacityReserved)} de ${formatCarga(capacityLimit)} peças ou cargas`} className="text-base font-black text-foreground">{formatCarga(capacityReserved)}/{formatCarga(capacityLimit)}</strong>

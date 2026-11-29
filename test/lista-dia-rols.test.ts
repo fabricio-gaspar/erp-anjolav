@@ -5,6 +5,7 @@ import {
   calcularTotaisListaDia,
   correspondeSituacaoListaDia,
   criarLinhaListaDia,
+  formatarQuantidades,
   usaPeriodoDePrevisao,
   type ListaDiaRolOrigem,
 } from "../src/lib/listaDiaRols.ts";
@@ -63,9 +64,26 @@ test("agrupa por entrada nos relatórios operacionais e por cliente no extrato",
     rols: 2,
     pecas: 16,
     pecasAbertas: 12,
+    quantidades: { "unidade não informada": 16 },
+    quantidadesAbertas: { "unidade não informada": 12 },
     valorTotal: 200,
     valorAberto: 160,
   });
+});
+
+test("separa peças, unidades e medidas em totais e quantidades abertas", () => {
+  const linha = criarLinhaListaDia(criarRol({ itens: [
+    { quantidade: 16, quantidade_entregue: 3, produto: { unidade: "peça" } },
+    { quantidade: 1, quantidade_entregue: 0, produto: { unidade: "un" } },
+    { quantidade: 2.5, quantidade_entregue: 0.5, produto: { unidade: "kg" } },
+    { quantidade: 3, quantidade_entregue: 0, produto: { unidade: "m²" } },
+  ] }));
+  assert.deepEqual(linha.quantidades, { "peça": 16, unidade: 1, kg: 2.5, "m²": 3 });
+  assert.deepEqual(linha.quantidadesAbertas, { "peça": 13, unidade: 1, kg: 2, "m²": 3 });
+  assert.match(formatarQuantidades(linha.quantidades), /16 peças/);
+  assert.match(formatarQuantidades(linha.quantidades), /1 unidade/);
+  assert.equal(agruparListaDia([linha], "entrada")[0].quantidades.kg, 2.5);
+  assert.equal(calcularTotaisListaDia([linha]).quantidades["m²"], 3);
 });
 
 test("usa a previsão apenas nos relatórios cujo fluxo depende da entrega", () => {
@@ -75,4 +93,22 @@ test("usa a previsão apenas nos relatórios cujo fluxo depende da entrega", () 
   assert.equal(usaPeriodoDePrevisao("entrega"), true);
   assert.equal(usaPeriodoDePrevisao("passadoria"), true);
   assert.equal(usaPeriodoDePrevisao("coleta"), true);
+  assert.equal(usaPeriodoDePrevisao("delivery_previsto"), true);
+  assert.equal(usaPeriodoDePrevisao("delivery_realizado"), false);
+});
+
+test("preserva data efetiva, atendente, pagamento e endereço do atendimento", () => {
+  const rol = criarLinhaListaDia(criarRol({
+    data_previsao_entrega: "2026-11-20",
+    data_entrega: "2026-11-22",
+    atendente_nome: "Funcionário de teste",
+    entrega_modalidade: "entrega",
+    endereco_atendimento_snapshot: { logradouro: "Rua de teste", numero: "10", bairro: "Centro", cidade: "São Paulo", uf: "SP" },
+  }));
+  assert.equal(rol.dataPrevisao, "2026-11-20");
+  assert.equal(rol.dataEntrega, "2026-11-22");
+  assert.equal(rol.atendenteNome, "Funcionário de teste");
+  assert.equal(rol.valorPago, 20);
+  assert.equal(rol.valorAberto, 80);
+  assert.equal(rol.endereco, "Rua de teste, 10, Centro, São Paulo, SP");
 });

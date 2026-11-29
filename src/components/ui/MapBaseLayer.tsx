@@ -1,12 +1,7 @@
 import { useEffect } from "react";
 import { TileLayer, useMap } from "react-leaflet";
-import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
-import { setWorkerUrl } from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import "maplibre-gl/dist/maplibre-gl.css";
-import { mapStyleUrl, mapTileAttribution, mapTileUrl } from "@/lib/mapTiles";
-
-setWorkerUrl(workerUrl);
+import type { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
+import { mapTileAttribution, mapTileUrl } from "@/lib/mapTiles";
 
 interface MapBaseLayerProps {
   onErrorChange?: (hasError: boolean) => void;
@@ -18,24 +13,27 @@ export function MapBaseLayer({ onErrorChange }: MapBaseLayerProps) {
   useEffect(() => {
     if (mapTileUrl) return;
 
+    let disposed = false;
     let loaded = false;
     let layer: ReturnType<typeof maplibreGL> | undefined;
-    try {
-      layer = maplibreGL({ style: mapStyleUrl });
+    void import("./vectorMapLayer").then(({ createVectorLayer }) => {
+      if (disposed) return;
+      layer = createVectorLayer();
       layer.addTo(map);
       const vectorMap = layer.getMaplibreMap();
       vectorMap.on("load", () => {
         loaded = true;
-        onErrorChange?.(false);
+        if (!disposed) onErrorChange?.(false);
       });
       vectorMap.on("error", () => {
-        if (!loaded) onErrorChange?.(true);
+        if (!loaded && !disposed) onErrorChange?.(true);
       });
-    } catch {
-      onErrorChange?.(true);
-    }
+    }).catch(() => {
+      if (!disposed) onErrorChange?.(true);
+    });
 
     return () => {
+      disposed = true;
       if (layer) map.removeLayer(layer);
     };
   }, [map, onErrorChange]);

@@ -84,24 +84,26 @@ export default function PdvModuleHub({ operation: operationFromRoute }: PdvModul
     numeroRol: "",
     clienteId: "",
   }), [today]);
-  const { metricas: productionMetrics, isLoading: isLoadingProductionMetrics } = useMetricasProducao(
+  const { metricas: productionMetrics, isLoading: isLoadingProductionMetrics, error: productionError, refetch: refetchProduction } = useMetricasProducao(
     !isLoading && (canUseOrders || canUseProduction),
   );
   const {
     entregas = [],
     retiradas = [],
     isLoading: isLoadingAgenda,
+    error: agendaError,
+    refetch: refetchAgenda,
   } = useAgendaDia(!isLoading && canUseAgenda, today, today);
-  const { data: dailyColetas, isLoading: isLoadingColetas } = useListaDiaRols(
+  const { data: dailyColetas, isLoading: isLoadingColetas, error: coletasError, refetch: refetchColetas } = useListaDiaRols(
     dailyColetaFilters,
     !isLoading && canUseOrders,
   );
 
   const indicators = [
-    { label: "Entregas hoje", value: entregas.length, icon: Package },
-    { label: "Em produção", value: productionMetrics?.osEmAberto ?? 0, icon: Gauge },
-    { label: "Aguardando retirada", value: retiradas.length, icon: ShoppingCart },
-    { label: "Coletas pendentes", value: dailyColetas?.totalEncontrado ?? dailyColetas?.rols.length ?? 0, icon: Truck },
+    { label: "Entregas previstas hoje", value: entregas.length, icon: Package, error: agendaError || !canUseAgenda },
+    { label: "ROLs em aberto", value: productionMetrics?.osEmAberto ?? 0, icon: Gauge, error: productionError || !(canUseOrders || canUseProduction) },
+    { label: "Retiradas previstas hoje", value: retiradas.length, icon: ShoppingCart, error: agendaError || !canUseAgenda },
+    { label: "Coletas previstas hoje", value: dailyColetas?.totalEncontrado ?? dailyColetas?.rols.length ?? 0, icon: Truck, error: coletasError || !canUseOrders },
   ];
   const isLoadingIndicators = isLoadingAgenda || isLoadingProductionMetrics || isLoadingColetas;
   const waitingForCash = canUsePdv
@@ -168,11 +170,14 @@ export default function PdvModuleHub({ operation: operationFromRoute }: PdvModul
                 return (
                   <div key={indicator.label} className="pdv-front-indicator">
                     <Icon aria-hidden="true" />
-                    <span><small>{indicator.label}</small><strong>{isLoadingIndicators ? "—" : indicator.value.toString().padStart(2, "0")}</strong></span>
+                    <span><small>{indicator.label}</small><strong>{isLoadingIndicators ? "—" : indicator.error ? "Indisponível" : indicator.value.toString().padStart(2, "0")}</strong></span>
                   </div>
                 );
               })}
             </div>
+            {(agendaError || productionError || coletasError) && <p role="alert" className="text-sm text-destructive">
+              Não foi possível carregar todos os indicadores. <button type="button" className="underline" onClick={() => { if (canUseAgenda) void refetchAgenda(); if (canUseOrders) void refetchColetas(); if (canUseOrders || canUseProduction) void refetchProduction(); }}>Tentar novamente</button>
+            </p>}
             <section className="pdv-front-launch" aria-labelledby="pdv-front-launch-title">
               <div className="pdv-front-launch-copy">
                 <span className="pdv-front-launch-icon" aria-hidden="true"><ShoppingCart /></span>

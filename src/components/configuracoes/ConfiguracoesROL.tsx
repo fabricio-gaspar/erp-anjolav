@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -226,423 +227,416 @@ export function ConfiguracoesROL() {
 
   return (
     <div className="space-y-6">
-      {/* Row 1: Identidade Visual + Dados de Contato */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Identidade Visual (White Label) */}
-        <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Palette className="w-4 h-4 text-blue-600" />
-            <h3 className="font-semibold text-sm text-foreground">Identidade Visual (White Label)</h3>
-          </div>
-
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-amber-600 font-medium">Nome Curto (Menu/Login)</Label>
-                <Input 
-                  value={config.nomeCurto}
-                  onChange={(e) => updateLocalConfig("nomeCurto", e.target.value)}
-                  placeholder="AnjoLav"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Slogan</Label>
-                <Input 
-                  value={config.slogan}
-                  onChange={(e) => updateLocalConfig("slogan", e.target.value)}
-                  placeholder="Sistema de Gestão de Lavanderia"
-                />
-              </div>
+      <Tabs defaultValue="identificacao" activationMode="manual">
+        <TabsList className="settings-print-tabs" aria-label="Seções do modelo de ROL">
+          <TabsTrigger value="identificacao">Identificação e contato</TabsTrigger>
+          <TabsTrigger value="formato">Formato e conteúdo</TabsTrigger>
+        </TabsList>
+        <TabsContent value="identificacao" className="settings-print-grid">
+          <Card className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Palette className="w-4 h-4 text-blue-600" />
+              <h3 className="font-semibold text-sm text-foreground">Identificação no ROL</h3>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs text-amber-600 font-medium">Nome Completo (ROL/Notas)</Label>
-              <Input 
-                value={config.nomeCompleto}
-                onChange={(e) => updateLocalConfig("nomeCompleto", e.target.value)}
-                placeholder="ANJOLAV SERVIÇOS DE LAVANDERIA"
-              />
-            </div>
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium">Nome Curto (Menu/Login)</Label>
+                  <Input
+                    value={config.nomeCurto}
+                    onChange={(e) => updateLocalConfig("nomeCurto", e.target.value)}
+                    placeholder="AnjoLav"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Slogan</Label>
+                  <Input
+                    value={config.slogan}
+                    onChange={(e) => updateLocalConfig("slogan", e.target.value)}
+                    placeholder="Sistema de Gestão de Lavanderia"
+                  />
+                </div>
+              </div>
 
-            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Cor Primária</Label>
-                <div className="flex gap-2">
-                  <div 
-                    className="w-10 h-10 rounded-md border flex-shrink-0 cursor-pointer relative overflow-hidden"
-                    style={{ backgroundColor: config.corPrimaria }}
-                  >
-                    <input
-                      type="color"
+                <Label className="text-xs text-amber-600 font-medium">Nome Completo (ROL/Notas)</Label>
+                <Input
+                  value={config.nomeCompleto}
+                  onChange={(e) => updateLocalConfig("nomeCompleto", e.target.value)}
+                  placeholder="ANJOLAV SERVIÇOS DE LAVANDERIA"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Cor Primária</Label>
+                  <div className="flex gap-2">
+                    <div
+                      className="w-10 h-10 rounded-md border flex-shrink-0 cursor-pointer relative overflow-hidden"
+                      style={{ backgroundColor: config.corPrimaria }}
+                    >
+                      <input
+                        type="color"
+                        value={config.corPrimaria}
+                        onChange={(e) => updateLocalConfig("corPrimaria", e.target.value)}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </div>
+                    <Input
                       value={config.corPrimaria}
                       onChange={(e) => updateLocalConfig("corPrimaria", e.target.value)}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      placeholder="#3c62f6"
                     />
                   </div>
-                  <Input 
-                    value={config.corPrimaria}
-                    onChange={(e) => updateLocalConfig("corPrimaria", e.target.value)}
-                    placeholder="#3c62f6"
-                  />
                 </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Cor Secundária</Label>
-                <div className="flex gap-2">
-                  <div 
-                    className="w-10 h-10 rounded-md border flex-shrink-0 cursor-pointer relative overflow-hidden"
-                    style={{ backgroundColor: config.corSecundaria }}
-                  >
-                    <input
-                      type="color"
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Cor Secundária</Label>
+                  <div className="flex gap-2">
+                    <div
+                      className="w-10 h-10 rounded-md border flex-shrink-0 cursor-pointer relative overflow-hidden"
+                      style={{ backgroundColor: config.corSecundaria }}
+                    >
+                      <input
+                        type="color"
+                        value={config.corSecundaria}
+                        onChange={(e) => updateLocalConfig("corSecundaria", e.target.value)}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </div>
+                    <Input
                       value={config.corSecundaria}
                       onChange={(e) => updateLocalConfig("corSecundaria", e.target.value)}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      placeholder="#2583eb"
                     />
                   </div>
-                  <Input 
-                    value={config.corSecundaria}
-                    onChange={(e) => updateLocalConfig("corSecundaria", e.target.value)}
-                    placeholder="#2583eb"
+                </div>
+              </div>
+
+              <Button
+                className="w-full text-white"
+                style={{
+                  background: `linear-gradient(135deg, ${config.corPrimaria} 0%, ${config.corSecundaria} 100%)`
+                }}
+              >
+                Preview das cores do sistema
+              </Button>
+            </div>
+          </Card>
+          <Card className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Phone className="w-4 h-4 text-blue-600" />
+              <h3 className="font-semibold text-sm text-foreground">Dados de Contato</h3>
+            </div>
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium flex items-center gap-1">
+                    <Phone className="w-3 h-3" />
+                    Telefone
+                  </Label>
+                  <Input
+                    value={config.telefone}
+                    onChange={(e) => updateLocalConfig("telefone", e.target.value)}
+                    placeholder="(11) 99520 3236"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium flex items-center gap-1">
+                    <Mail className="w-3 h-3" />
+                    E-mail
+                  </Label>
+                  <Input
+                    value={config.email}
+                    onChange={(e) => updateLocalConfig("email", e.target.value)}
+                    placeholder="anjolav@anjolav.com.br"
                   />
                 </div>
               </div>
-            </div>
 
-            <Button 
-              className="w-full text-white"
-              style={{ 
-                background: `linear-gradient(135deg, ${config.corPrimaria} 0%, ${config.corSecundaria} 100%)` 
-              }}
-            >
-              Preview das cores do sistema
-            </Button>
-          </div>
-        </Card>
-
-        {/* Dados de Contato */}
-        <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Phone className="w-4 h-4 text-blue-600" />
-            <h3 className="font-semibold text-sm text-foreground">Dados de Contato</h3>
-          </div>
-
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-xs text-amber-600 font-medium flex items-center gap-1">
-                  <Phone className="w-3 h-3" />
-                  Telefone
-                </Label>
-                <Input 
-                  value={config.telefone}
-                  onChange={(e) => updateLocalConfig("telefone", e.target.value)}
-                  placeholder="(11) 99520 3236"
+                <Label className="text-xs text-muted-foreground">CNPJ</Label>
+                <Input
+                  value={config.cnpj}
+                  onChange={(e) => updateLocalConfig("cnpj", e.target.value)}
+                  placeholder="00.000.000/0000-00"
                 />
               </div>
+
               <div className="space-y-1.5">
-                <Label className="text-xs text-amber-600 font-medium flex items-center gap-1">
-                  <Mail className="w-3 h-3" />
-                  E-mail
+                <Label className="text-xs text-muted-foreground flex items-center gap-1">
+                  <MapPin className="w-3 h-3" />
+                  Endereço
                 </Label>
-                <Input 
-                  value={config.email}
-                  onChange={(e) => updateLocalConfig("email", e.target.value)}
-                  placeholder="anjolav@anjolav.com.br"
+                <Textarea
+                  value={config.endereco}
+                  onChange={(e) => updateLocalConfig("endereco", e.target.value)}
+                  placeholder="Endereço completo da empresa"
+                  rows={3}
                 />
               </div>
             </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">CNPJ</Label>
-              <Input 
-                value={config.cnpj}
-                onChange={(e) => updateLocalConfig("cnpj", e.target.value)}
-                placeholder="00.000.000/0000-00"
-              />
+          </Card>
+          <Card className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <ImageIcon className="w-4 h-4 text-blue-600" />
+              <h3 className="font-semibold text-sm text-foreground">Logomarca</h3>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground flex items-center gap-1">
-                <MapPin className="w-3 h-3" />
-                Endereço
-              </Label>
-              <Textarea 
-                value={config.endereco}
-                onChange={(e) => updateLocalConfig("endereco", e.target.value)}
-                placeholder="Endereço completo da empresa"
-                rows={3}
-              />
-            </div>
-          </div>
-        </Card>
-      </div>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <Label className="text-sm">Exibir logo no ROL</Label>
+                <Switch
+                  checked={config.exibirLogo}
+                  onCheckedChange={(checked) => updateLocalConfig("exibirLogo", checked)}
+                />
+              </div>
 
-      {/* Row 2: Logomarca + Impressão */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Logomarca */}
-        <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <ImageIcon className="w-4 h-4 text-blue-600" />
-            <h3 className="font-semibold text-sm text-foreground">Logomarca</h3>
-          </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">Upload da Logo</Label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
 
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <Label className="text-sm">Exibir logo no ROL</Label>
-              <Switch
-                checked={config.exibirLogo}
-                onCheckedChange={(checked) => updateLocalConfig("exibirLogo", checked)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Upload da Logo</Label>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              
-              {config.logoUrl ? (
-                <div className="flex items-center gap-3 p-3 border rounded-lg bg-muted/30">
-                  <img 
-                    src={config.logoUrl} 
-                    alt="Logo" 
-                    className="h-12 w-auto object-contain"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-muted-foreground truncate">Logo carregada</p>
+                {config.logoUrl ? (
+                  <div className="flex items-center gap-3 p-3 border rounded-lg bg-muted/30">
+                    <img
+                      src={config.logoUrl}
+                      alt="Logo"
+                      className="h-12 w-auto object-contain"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs text-muted-foreground truncate">Logo carregada</p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={handleRemoveLogo}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      <X className="w-4 h-4" />
+                    </Button>
                   </div>
-                  <Button 
-                    variant="ghost" 
-                    size="icon"
-                    onClick={handleRemoveLogo}
-                    className="text-destructive hover:text-destructive"
+                ) : (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadLogo.isPending}
                   >
-                    <X className="w-4 h-4" />
+                    <Upload className="w-4 h-4 mr-2" />
+                    {uploadLogo.isPending ? "Enviando..." : "Escolher arquivo"}
                   </Button>
+                )}
+              </div>
+            </div>
+          </Card>
+        </TabsContent>
+        <TabsContent value="formato" className="settings-print-grid">
+          <Card className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Printer className="w-4 h-4 text-emerald-600" />
+              <h3 className="font-semibold text-sm text-foreground">Impressão</h3>
+            </div>
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Largura do Papel</Label>
+                  <Select
+                    value={config.larguraPapel}
+                    onValueChange={(value) => updateLocalConfig("larguraPapel", value)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="58mm">58mm (Compacto)</SelectItem>
+                      <SelectItem value="80mm">80mm (Cupom padrão)</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-              ) : (
-                <Button 
-                  variant="outline" 
-                  className="w-full"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadLogo.isPending}
-                >
-                  <Upload className="w-4 h-4 mr-2" />
-                  {uploadLogo.isPending ? "Enviando..." : "Escolher arquivo"}
-                </Button>
-              )}
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Tipo de Impressora</Label>
+                  <Select
+                    value={config.tipoImpressora}
+                    onValueChange={(value) => updateLocalConfig("tipoImpressora", value)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="epson_tm_t20x">Epson TM-T20X (térmica 80 mm)</SelectItem>
+                      <SelectItem value="termica">Térmica (Bobina)</SelectItem>
+                      <SelectItem value="matricial">Matricial</SelectItem>
+                      <SelectItem value="jato">Jato de Tinta</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+                {config.tipoImpressora === "epson_tm_t20x" && (
+                  <p className="rounded-md border border-primary/30 bg-primary/5 p-2 text-xs text-muted-foreground">
+                    Use bobina de 80 mm. Ao imprimir o ROL, selecione “EPSON TM-T20X” na janela de impressão do Windows e mantenha a escala em 100%.
+                  </p>
+                )}
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium">% Margem Superior (px)</Label>
+                  <Input
+                    type="number"
+                    value={config.margemSuperior}
+                    onChange={(e) => updateLocalConfig("margemSuperior", Number(e.target.value))}
+                    placeholder="10"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium">% Margem Lateral (px)</Label>
+                  <Input
+                    type="number"
+                    value={config.margemLateral}
+                    onChange={(e) => updateLocalConfig("margemLateral", Number(e.target.value))}
+                    placeholder="8"
+                  />
+                </div>
+              </div>
             </div>
-          </div>
-        </Card>
+          </Card>
+          <Card className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Type className="w-4 h-4 text-violet-600" />
+              <h3 className="font-semibold text-sm text-foreground">Tipografia</h3>
+            </div>
 
-        {/* Impressão */}
-        <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Printer className="w-4 h-4 text-emerald-600" />
-            <h3 className="font-semibold text-sm text-foreground">Impressão</h3>
-          </div>
-
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-4">
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Largura do Papel</Label>
-                <Select 
-                  value={config.larguraPapel}
-                  onValueChange={(value) => updateLocalConfig("larguraPapel", value)}
+                <Label className="text-xs text-muted-foreground">Fonte Principal</Label>
+                <Select
+                  value={config.fontePrincipal}
+                  onValueChange={(value) => updateLocalConfig("fontePrincipal", value)}
                 >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="58mm">58mm (Compacto)</SelectItem>
-                    <SelectItem value="80mm">80mm (Cupom padrão)</SelectItem>
+                    <SelectItem value="courier">Courier New (Monoespaçada)</SelectItem>
+                    <SelectItem value="arial">Arial</SelectItem>
+                    <SelectItem value="times">Times New Roman</SelectItem>
+                    <SelectItem value="consolas">Consolas</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Tipo de Impressora</Label>
-                <Select 
-                  value={config.tipoImpressora}
-                  onValueChange={(value) => updateLocalConfig("tipoImpressora", value)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                      <SelectItem value="epson_tm_t20x">Epson TM-T20X (térmica 80 mm)</SelectItem>
-                    <SelectItem value="termica">Térmica (Bobina)</SelectItem>
-                    <SelectItem value="matricial">Matricial</SelectItem>
-                    <SelectItem value="jato">Jato de Tinta</SelectItem>
-                  </SelectContent>
-                </Select>
+
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium">Nome (px)</Label>
+                  <Input
+                    type="number"
+                    value={config.tamanhoNome}
+                    onChange={(e) => updateLocalConfig("tamanhoNome", Number(e.target.value))}
+                    placeholder="14"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium">Item (px)</Label>
+                  <Input
+                    type="number"
+                    value={config.tamanhoItem}
+                    onChange={(e) => updateLocalConfig("tamanhoItem", Number(e.target.value))}
+                    placeholder="11"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-amber-600 font-medium">Total (px)</Label>
+                  <Input
+                    type="number"
+                    value={config.tamanhoTotal}
+                    onChange={(e) => updateLocalConfig("tamanhoTotal", Number(e.target.value))}
+                    placeholder="14"
+                  />
+                </div>
               </div>
             </div>
+          </Card>
+          <Card className="p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <FileText className="w-4 h-4 text-blue-600" />
+              <h3 className="font-semibold text-sm text-foreground">Elementos do ROL</h3>
+            </div>
 
-              {config.tipoImpressora === "epson_tm_t20x" && (
-                <p className="rounded-md border border-primary/30 bg-primary/5 p-2 text-xs text-muted-foreground">
-                  Use bobina de 80 mm. Ao imprimir o ROL, selecione “EPSON TM-T20X” na janela de impressão do Windows e mantenha a escala em 100%.
-                </p>
-              )}
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-x-8 gap-y-4">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm text-amber-600">Previsão de Entrega</Label>
+                  <Switch
+                    checked={config.previsaoEntrega}
+                    onCheckedChange={(checked) => updateLocalConfig("previsaoEntrega", checked)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm">Bloco</Label>
+                  <Switch
+                    checked={config.bloco}
+                    onCheckedChange={(checked) => updateLocalConfig("bloco", checked)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm text-blue-600">Observações do ROL</Label>
+                  <span className="text-xs text-muted-foreground">Sempre exibidas quando preenchidas</span>
+                </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-amber-600 font-medium">% Margem Superior (px)</Label>
-                <Input 
-                  type="number"
-                  value={config.margemSuperior}
-                  onChange={(e) => updateLocalConfig("margemSuperior", Number(e.target.value))}
-                  placeholder="10"
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm text-amber-600">Assinatura do Cliente</Label>
+                  <Switch
+                    checked={config.assinaturaCliente}
+                    onCheckedChange={(checked) => updateLocalConfig("assinaturaCliente", checked)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm">Tipo de Preço</Label>
+                  <Switch
+                    checked={config.tipoPreco}
+                    onCheckedChange={(checked) => updateLocalConfig("tipoPreco", checked)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm text-blue-600">Linha de Desconto</Label>
+                  <Switch
+                    checked={config.linhaDesconto}
+                    onCheckedChange={(checked) => updateLocalConfig("linhaDesconto", checked)}
+                  />
+                </div>
+                <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
+                  <Label className="text-sm text-primary">Informativo de fidelidade sempre ativo</Label>
+                  <p className="text-xs text-muted-foreground">O ROL sempre mostra o saldo real de pontos ou informa quando a consulta estiver indisponível.</p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 pt-2">
+                <Label className="text-xs text-amber-600 font-medium">Texto do Rodapé (opcional)</Label>
+                <Input
+                  value={config.textoRodape}
+                  onChange={(e) => updateLocalConfig("textoRodape", e.target.value)}
+                  placeholder="Ex: Obrigado pela preferência!"
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-amber-600 font-medium">% Margem Lateral (px)</Label>
-                <Input 
-                  type="number"
-                  value={config.margemLateral}
-                  onChange={(e) => updateLocalConfig("margemLateral", Number(e.target.value))}
-                  placeholder="8"
-                />
-              </div>
             </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* Row 3: Tipografia */}
-      <Card className="p-5">
-        <div className="flex items-center gap-2 mb-4">
-          <Type className="w-4 h-4 text-violet-600" />
-          <h3 className="font-semibold text-sm text-foreground">Tipografia</h3>
-        </div>
-
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Fonte Principal</Label>
-            <Select 
-              value={config.fontePrincipal}
-              onValueChange={(value) => updateLocalConfig("fontePrincipal", value)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="courier">Courier New (Monoespaçada)</SelectItem>
-                <SelectItem value="arial">Arial</SelectItem>
-                <SelectItem value="times">Times New Roman</SelectItem>
-                <SelectItem value="consolas">Consolas</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="grid grid-cols-3 gap-4">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-amber-600 font-medium">Nome (px)</Label>
-              <Input 
-                type="number"
-                value={config.tamanhoNome}
-                onChange={(e) => updateLocalConfig("tamanhoNome", Number(e.target.value))}
-                placeholder="14"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-amber-600 font-medium">Item (px)</Label>
-              <Input 
-                type="number"
-                value={config.tamanhoItem}
-                onChange={(e) => updateLocalConfig("tamanhoItem", Number(e.target.value))}
-                placeholder="11"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-amber-600 font-medium">Total (px)</Label>
-              <Input 
-                type="number"
-                value={config.tamanhoTotal}
-                onChange={(e) => updateLocalConfig("tamanhoTotal", Number(e.target.value))}
-                placeholder="14"
-              />
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      {/* Row 4: Elementos do ROL */}
-      <Card className="p-5">
-        <div className="flex items-center gap-2 mb-4">
-          <FileText className="w-4 h-4 text-blue-600" />
-          <h3 className="font-semibold text-sm text-foreground">Elementos do ROL</h3>
-        </div>
-
-        <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-x-8 gap-y-4">
-            <div className="flex items-center justify-between">
-              <Label className="text-sm text-amber-600">Previsão de Entrega</Label>
-              <Switch
-                checked={config.previsaoEntrega}
-                onCheckedChange={(checked) => updateLocalConfig("previsaoEntrega", checked)}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label className="text-sm">Bloco</Label>
-              <Switch 
-                checked={config.bloco}
-                onCheckedChange={(checked) => updateLocalConfig("bloco", checked)}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label className="text-sm text-blue-600">Observações do ROL</Label>
-              <span className="text-xs text-muted-foreground">Sempre exibidas quando preenchidas</span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <Label className="text-sm text-amber-600">Assinatura do Cliente</Label>
-              <Switch 
-                checked={config.assinaturaCliente}
-                onCheckedChange={(checked) => updateLocalConfig("assinaturaCliente", checked)}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label className="text-sm">Tipo de Preço</Label>
-              <Switch 
-                checked={config.tipoPreco}
-                onCheckedChange={(checked) => updateLocalConfig("tipoPreco", checked)}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label className="text-sm text-blue-600">Linha de Desconto</Label>
-              <Switch 
-                checked={config.linhaDesconto}
-                onCheckedChange={(checked) => updateLocalConfig("linhaDesconto", checked)}
-              />
-            </div>
-            <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
-              <Label className="text-sm text-primary">Informativo de fidelidade sempre ativo</Label>
-              <p className="text-xs text-muted-foreground">O ROL sempre mostra o saldo real de pontos ou informa quando a consulta estiver indisponível.</p>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 pt-2">
-            <Label className="text-xs text-amber-600 font-medium">Texto do Rodapé (opcional)</Label>
-            <Input 
-              value={config.textoRodape}
-              onChange={(e) => updateLocalConfig("textoRodape", e.target.value)}
-              placeholder="Ex: Obrigado pela preferência!"
-            />
-          </div>
-        </div>
-      </Card>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <p className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
-        Esta prévia controla a impressão do ROL, incluindo papel, logo e código de barras. Os avisos automáticos por WhatsApp usam os modelos textuais em Configurações gerais → Notificações automáticas, com os mesmos dados do ROL.
+        Esta prévia controla a impressão do ROL, incluindo papel, logo e código de barras. Os avisos automáticos por WhatsApp usam os modelos textuais em Comunicações → Notificações, com os mesmos dados do ROL.
       </p>
 
       {/* Footer Actions */}
-      <div className="flex justify-between">
+      <div className="settings-print-actions">
         <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
           <DialogTrigger asChild>
             <Button variant="outline">
@@ -675,7 +669,7 @@ export function ConfiguracoesROL() {
           </DialogContent>
         </Dialog>
 
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={handleReset}>
             <RotateCcw className="w-4 h-4 mr-2" />
             Restaurar Padrão

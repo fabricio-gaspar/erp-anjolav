@@ -6,20 +6,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 
-export interface ProductionOperation {
-  id: string;
-  tipo: "AVANCO_UNITARIO" | "AVANCO_LOTE" | "OCORRENCIA";
-  etapa_anterior: string;
-  etapa_nova: string | null;
-  ordens_servico_ids: string[];
-  recurso: string | null;
-  ocorrencia: string | null;
-  nova_previsao: string | null;
-  resultado: Json;
-  created_at: string;
-  funcionario?: { nome: string } | null;
-  lote?: { numero_lote: string } | null;
-}
+import { getAllowedOrderOrigins } from "@/lib/workspaceScope";
 
 export interface ProductionOrderCommand {
   id: string;
@@ -49,19 +36,23 @@ export function useProductionOperations() {
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar operações de produção");
       }
-      const { data, error } = await supabase
-        .from("producao_operacoes")
-        .select(`
-          id, tipo, etapa_anterior, etapa_nova, ordens_servico_ids,
-          recurso, ocorrencia, nova_previsao, resultado, created_at,
-          funcionario:funcionarios(nome),
-          lote:lotes_producao(numero_lote)
-        `)
-        .filter("tenant_id", "eq", activeTenant.id)
-        .order("created_at", { ascending: false })
-        .limit(30);
+      let query = supabase.from("historico_producao").select(`
+        id, etapa_anterior, etapa_nova, observacoes, created_at, dados_formulario,
+        funcionario:funcionarios!historico_producao_funcionario_id_fkey(nome),
+        ordem:ordens_servico!historico_producao_ordem_servico_id_fkey!inner(numero, origem, tenant_id)
+      `).eq("tenant_id", activeTenant.id).eq("ordem.tenant_id", activeTenant.id)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(6);
+      const origins = getAllowedOrderOrigins(activeArea);
+      if (origins) query = query.in("ordem.origem", [...origins]);
+      const { data, error } = await query;
       if (error) throw error;
-      return (data ?? []) as unknown as ProductionOperation[];
+      return data.map(row => {
+        const meta = row.dados_formulario;
+        return {
+          ...row,
+          ocorrencia: !!meta && typeof meta === "object" && !Array.isArray(meta) && meta.tipo === "ocorrencia",
+        };
+      });
     },
   });
 

@@ -1,46 +1,37 @@
-import { useMemo, useState } from "react";
-import { format } from "date-fns";
+import { useState } from "react";
+import { addDays, format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { CheckCircle, Calendar, Truck } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
-import { useOrdensServico } from "@/hooks/useOrdensServico";
+import type { OrdemServico } from "@/hooks/useOrdensServico";
 import { useFilteredOrdensServico } from "@/hooks/useFilteredOrdensServico";
-import { useWorkspace } from "@/contexts/WorkspaceContext";
 
 export function FinalizadasLista() {
-  const { activeArea } = useWorkspace();
-  const { data: ordensServico = [] } = useFilteredOrdensServico();
-  const [data, setData] = useState(() => new Date().toISOString().split("T")[0]);
-
-  const aguardandoEntrega = useMemo(
-    () => ordensServico.filter((os) => os.status === "expedicao"),
-    [ordensServico]
-  );
-
-  const entregues = useMemo(
-    () =>
-      ordensServico.filter(
-        (os) => os.status === "entregue" && os.updated_at?.split("T")[0] === data
-      ),
-    [ordensServico, data]
-  );
+  const [tab, setTab] = useState("aguardando");
+  const [data, setData] = useState(() => format(new Date(), "yyyy-MM-dd"));
+  const day = parseISO(data);
+  const window = Number.isFinite(day.getTime())
+    ? { start: day.toISOString(), end: addDays(day, 1).toISOString() }
+    : undefined;
+  const ready = useFilteredOrdensServico(tab === "aguardando", { stage: "expedition" });
+  const delivered = useFilteredOrdensServico(tab === "finalizadas" && Boolean(window), { stage: "delivered", deliveredWindow: window });
 
   return (
-    <Tabs defaultValue="aguardando" className="w-full">
-      <TabsList>
+    <Tabs value={tab} onValueChange={setTab} className="w-full">
+      <TabsList className="page-tabs-list">
         <TabsTrigger value="aguardando">
           <Truck className="w-3.5 h-3.5 mr-1" />
-          Aguardando entrega ({aguardandoEntrega.length})
+          Aguardando entrega{ready.data && ` (${ready.data.length})`}
         </TabsTrigger>
         <TabsTrigger value="finalizadas">
           <CheckCircle className="w-3.5 h-3.5 mr-1" />
-          Finalizadas ({entregues.length})
+          Finalizadas{delivered.data && ` (${delivered.data.length})`}
         </TabsTrigger>
       </TabsList>
 
       <TabsContent value="aguardando" className="mt-3">
-        <ListaSimples lista={aguardandoEntrega} vazio="Nenhum ROL aguardando entrega" />
+        <ListaSimples lista={ready.data ?? []} loading={ready.isLoading} failed={ready.isError} vazio="Nenhum ROL aguardando entrega" />
       </TabsContent>
 
       <TabsContent value="finalizadas" className="mt-3 space-y-3">
@@ -51,9 +42,11 @@ export function FinalizadasLista() {
             value={data}
             onChange={(e) => setData(e.target.value)}
             className="h-8 w-auto"
+            aria-label="Data da entrega"
           />
         </div>
-        <ListaSimples lista={entregues} vazio="Nenhum ROL finalizado nesta data" />
+        {window ? <ListaSimples lista={delivered.data ?? []} loading={delivered.isLoading} failed={delivered.isError} vazio="Nenhum ROL finalizado nesta data" />
+          : <p className="text-sm text-muted-foreground">Informe a data da entrega.</p>}
       </TabsContent>
     </Tabs>
   );
@@ -62,10 +55,16 @@ export function FinalizadasLista() {
 function ListaSimples({
   lista,
   vazio,
+  loading,
+  failed,
 }: {
-  lista: ReturnType<typeof useOrdensServico>["ordensServico"];
+  lista: OrdemServico[];
   vazio: string;
+  loading: boolean;
+  failed: boolean;
 }) {
+  if (loading) return <p role="status" className="py-6 text-center text-sm text-muted-foreground">Consultando ROLs…</p>;
+  if (failed) return <p role="alert" className="py-6 text-center text-sm text-destructive">Não foi possível consultar os ROLs.</p>;
   if (lista.length === 0) {
     return <p className="text-sm text-muted-foreground py-6 text-center">{vazio}</p>;
   }

@@ -34,7 +34,7 @@ export function RolsLojaCard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("ordens_servico")
-        .select("id, numero, status, data_retirada, data_previsao_entrega, valor_total, cliente:clientes(razao_social)")
+        .select("id, numero, status, data_retirada, data_previsao_entrega, valor_total, cliente:clientes!tenant_fk_2588cd1c364cf512a021(razao_social)")
         .in("origem", ["residencial", "loja"])
         .not("status", "in", "(cancelada)")
         .order("created_at", { ascending: false })

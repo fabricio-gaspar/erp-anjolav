@@ -58,7 +58,7 @@ export function useStockDirectory(options: UseStockDirectoryOptions) {
     ],
     enabled: options.enabled !== false && Boolean(session?.user.id && activeTenant?.id),
     retry: false,
-    queryFn: async (): Promise<StockDirectoryPage> => {
+    queryFn: async ({ signal }): Promise<StockDirectoryPage> => {
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar o estoque");
       }
@@ -68,7 +68,7 @@ export function useStockDirectory(options: UseStockDirectoryOptions) {
         _situacao: status,
         _pagina: page,
         _tamanho: pageSize,
-      });
+      }).abortSignal(signal);
       if (error) throw error;
       if (!data || typeof data !== "object" || Array.isArray(data)) {
         throw new Error("O servidor retornou um diretório de estoque inválido");

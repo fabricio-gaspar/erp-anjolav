@@ -1,0 +1,43 @@
+.admin-overview {
+  container-type: inline-size;
+}
+
+.admin-overview .overview-summary {
+  min-width: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: .875rem;
+  background: hsl(var(--card));
+  color: hsl(var(--card-foreground));
+  box-shadow: var(--shadow-card);
+}
+
+.admin-overview .overview-summary > h2 {
+  padding: .85rem 1rem;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.admin-overview .overview-summaries {
+  display: grid;
+  align-items: start;
+  gap: 1rem;
+}
+
+.admin-overview .overview-summary__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: .8rem;
+  padding: .65rem 1rem;
+}
+
+.admin-overview .overview-summary__row dd {
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+}
+
+@container (min-width: 47rem) {
+  .admin-overview .overview-summaries {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

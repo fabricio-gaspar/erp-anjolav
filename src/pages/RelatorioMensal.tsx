@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
+import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/card";
@@ -31,7 +33,10 @@ import { ptBR } from "date-fns/locale";
 const RelatorioMensal = () => {
   const today = new Date();
   const [mes, setMes] = useState(format(today, "yyyy-MM"));
-  const [setor, setSetor] = useState<SetorRelatorio>("todos");
+  const [setorSelecionado, setSetor] = useState<SetorRelatorio>("todos");
+  const { activeArea } = useWorkspace();
+  const inAdmin = useLocation().pathname.startsWith("/admin/");
+  const setor = inAdmin ? activeArea === "residencial" ? "loja" : activeArea === "industrial" ? "industrial" : "todos" : setorSelecionado;
 
   const mesRef = parseISO(`${mes}-01`);
   const { data, error, isLoading, refetch } = useRelatorioMensal(mesRef, setor);
@@ -100,7 +105,7 @@ const RelatorioMensal = () => {
               <Label>Mês de Referência</Label>
               <Input type="month" value={mes} onChange={(e) => setMes(e.target.value)} />
             </div>
-            <div>
+            {!inAdmin && <div>
               <Label>Setor</Label>
               <Select value={setor} onValueChange={(v) => setSetor(v as SetorRelatorio)}>
                 <SelectTrigger className="w-[180px]"><SelectValue /></SelectTrigger>
@@ -110,7 +115,7 @@ const RelatorioMensal = () => {
                   <SelectItem value="loja">Doméstico</SelectItem>
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
           </div>
         </Card>
 

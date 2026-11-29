@@ -1,4 +1,5 @@
 // Contrato local entre catálogo, tipos gerados e Edge Function. Não consulta o banco.
+import "./check-payment-schema.mjs";
 import console from "node:console";
 import { readdirSync } from "node:fs";
 

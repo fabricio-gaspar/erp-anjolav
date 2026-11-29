@@ -15,7 +15,14 @@ export function isOperationType(value: unknown): value is OperationType {
 }
 
 export function parseOperationFilter(value: string | null | undefined): OperationFilter {
-  return isOperationType(value) ? value : "all";
+  return value === "residencial" ? "domestico" : isOperationType(value) ? value : "all";
+}
+
+export function adminScopedHref(href: string, operation: OperationFilter): string {
+  const url = new URL(href, "https://admin.invalid");
+  if (operation === "all") url.searchParams.delete("operacao");
+  else url.searchParams.set("operacao", operation);
+  return url.pathname + url.search + url.hash;
 }
 
 export function operationFromLegacyArea(area: LegacyOperationalArea): OperationType {

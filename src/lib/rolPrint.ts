@@ -1,6 +1,6 @@
 import type { ROLPreviewConfig } from "../components/configuracoes/ROLPreview.tsx";
 import { escapeHtml, safeHttpsUrl } from "./safePrint.ts";
-import { parseCustomerPaymentTerms, PAYMENT_CONDITION_LABELS, PAYMENT_METHOD_LABELS, BILLING_FREQUENCY_LABELS } from "./customerPaymentTerms.ts";
+import { industrialClosingDescription, parseCustomerPaymentTerms, PAYMENT_CONDITION_LABELS, PAYMENT_METHOD_LABELS, BILLING_FREQUENCY_LABELS } from "./customerPaymentTerms.ts";
 import { CLIENT_PRICE_MODE_LABELS, isClientPriceMode } from "./clientPricing.ts";
 import { generateCode128BPattern } from "./code128.ts";
 import { buildOrderScanCode } from "./orderScanner.ts";
@@ -51,9 +51,10 @@ export interface PrintOSData extends RolCommercialData {
     cep?: string | null;
   };
   atendenteNome?: string;
-  itens: { id?: string; nome: string; unidade?: string; quantidade: number; precoUnitario: number; subtotal: number; posicaoPrateleira?: string | null; detalhes?: string | null }[];
+  itens: { id?: string; nome: string; unidade?: string; quantidade: number; precoUnitario: number; subtotal: number; posicaoPrateleira?: string | null; detalhes?: string | null; operacao?: { label: string; short: string } | null }[];
   valorTotal: number;
   dataEmissao: Date;
+  dataEntrada?: Date;
   previsaoEntrega?: Date;
   recebimentoModalidade?: string | null;
   entregaModalidade?: string | null;
@@ -186,6 +187,7 @@ export function getRolCommercialSummary(data: RolCommercialData) {
     preferredMethod: terms.preferredMethod ? PAYMENT_METHOD_LABELS[terms.preferredMethod] : null,
     frequency,
     closingDay: terms.closingDay,
+    closingDescription: data.origem === "industrial" ? industrialClosingDescription(terms.frequency, terms.closingDay) : null,
     dueDay: terms.dueDay,
     status,
     notice,
@@ -203,7 +205,7 @@ export function generateROLCommercialHTML(data: RolCommercialData, showPrices = 
     <div><strong>Condição do ROL:</strong> ${escapeHtml(info.condition)}</div>
     <div><strong>Tabela de preços:</strong> ${escapeHtml(info.table)}</div>
     ${info.preferredMethod ? `<div><strong>Método preferido:</strong> ${escapeHtml(info.preferredMethod)} (não comprova pagamento)</div>` : ""}
-    ${info.billed ? `<div><strong>Periodicidade:</strong> ${escapeHtml(info.frequency ?? "Não registrada")}${info.closingDay ? ` · Fechamento: dia ${info.closingDay}` : ""}${info.dueDay ? ` · Vencimento: dia ${info.dueDay}` : ""}</div>` : ""}
+    ${info.billed ? `<div><strong>Periodicidade:</strong> ${escapeHtml(info.frequency ?? "Não registrada")}${info.closingDescription ? ` · ${escapeHtml(info.closingDescription)}` : info.closingDay ? ` · Fechamento: dia ${info.closingDay}` : ""}${info.dueDay ? ` · Vencimento: dia ${info.dueDay}` : ""}</div>` : ""}
     <div><strong>Situação:</strong> ${escapeHtml(info.status)}</div>
     ${showPrices && info.paidAmount !== null && !info.cancelled ? `<div>Valor pago registrado no ROL: R$ ${info.paidAmount.toFixed(2)}</div>` : ""}
     ${showPrices && info.outstanding !== null && info.outstanding > 0 && !info.cancelled ? `<div>${info.billed ? "Saldo vinculado ao faturamento" : "Saldo pendente"}: R$ ${info.outstanding.toFixed(2)}</div>` : ""}
@@ -282,12 +284,6 @@ function boundedNumber(value: unknown, fallback: number, min: number, max: numbe
     : fallback;
 }
 
-function safeColor(value: unknown, fallback: string): string {
-  return typeof value === "string" && /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value)
-    ? value
-    : fallback;
-}
-
 export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSData): string {
   const width = config.larguraPapel === '58mm' ? '58mm' : '80mm';
   const printableWidth = config.larguraPapel === '58mm' ? '48mm' : '72mm';
@@ -295,10 +291,11 @@ export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSD
   const margemSuperior = boundedNumber(config.margemSuperior, 10, 0, 100);
   const margemLateral = boundedNumber(config.margemLateral, 8, 0, 100);
   const tamanhoNome = boundedNumber(config.tamanhoNome, 14, 6, 72);
-  const tamanhoItem = boundedNumber(config.tamanhoItem, 11, 6, 72);
+  const tamanhoItem = boundedNumber(config.tamanhoItem, 11, 10, 72);
   const tamanhoTotal = boundedNumber(config.tamanhoTotal, 14, 6, 72);
-  const corPrimaria = safeColor(config.corPrimaria, "#3c62f6");
-  const corSecundaria = safeColor(config.corSecundaria, "#2583eb");
+  // Thermal printers reproduce light colors as weak gray dots. Keep text black.
+  const corPrimaria = "#000";
+  const corSecundaria = "#000";
   const logoUrl = safeHttpsUrl(config.logoUrl);
   const osNumero = escapeHtml(data.numero);
   const entregaLabel = data.entregaModalidade === "entrega" ? "Delivery" : "Retirada";
@@ -321,6 +318,8 @@ export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSD
           margin: 0 auto;
           padding: ${margemSuperior}px ${margemLateral}px;
           font-size: 10px;
+          font-weight: 600;
+          color: #000;
           line-height: 1.3;
           overflow-x: hidden;
         }
@@ -328,37 +327,37 @@ export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSD
         .header { text-align: center; border-bottom: 1px dashed #666; padding-bottom: 8px; margin-bottom: 8px; }
         .logo { max-height: 40px; margin-bottom: 8px; }
         .company-name { font-size: ${tamanhoNome}px; font-weight: bold; color: ${corPrimaria}; text-transform: uppercase; }
-        .cnpj, .address, .contact { font-size: 9px; color: #666; margin-top: 2px; }
+        .cnpj, .address, .contact { font-size: 10px; color: #000; margin-top: 2px; }
         .rol-info { text-align: center; margin-bottom: 8px; }
         .rol-title { font-size: 10px; font-weight: bold; color: ${corSecundaria}; }
-        .rol-number { font-size: 9px; color: #666; }
+        .rol-number { font-size: 10px; color: #000; }
          .rol-barcode { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-top: 4px; }
          .rol-barcode svg { width: 46%; height: 28px; }
          .rol-barcode-label { font-size: 8px; font-family: monospace; }
         .section { border-top: 1px dashed #666; padding-top: 8px; margin-bottom: 8px; }
         .client-info { font-size: 10px; }
-        .previsao { color: #d97706; font-weight: 500; }
+        .previsao { color: #000; font-weight: 700; }
         .items-header { display: flex; justify-content: space-between; font-size: 9px; font-weight: bold; color: ${corPrimaria}; margin-bottom: 4px; }
         .item-row { display: flex; justify-content: space-between; font-size: ${tamanhoItem}px; padding: 2px 0; }
         .item-qty { flex: 0 0 18%; overflow-wrap: anywhere; }
-         .item-operation { flex: 0 0 9%; text-align: center; }
+         .item-operation { flex: 0 0 13%; text-align: center; overflow-wrap: anywhere; font-size: 9px; font-weight: 700; }
         .item-name { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
         .item-unit { flex: 0 0 18%; text-align: right; overflow-wrap: anywhere; }
         .item-total { flex: 0 0 18%; text-align: right; overflow-wrap: anywhere; }
-        .item-details { padding: 1px 0 3px 18%; font-size: 8px; color: #666; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .item-details { padding: 1px 0 3px 18%; font-size: 10px; color: #000; white-space: pre-wrap; overflow-wrap: anywhere; }
         .commercial-terms { overflow-wrap: anywhere; break-inside: avoid; }
         .totals { border-top: 1px dashed #666; padding-top: 8px; margin-bottom: 8px; }
         .total-row { display: flex; justify-content: space-between; font-size: 10px; }
         .grand-total { font-size: ${tamanhoTotal}px; font-weight: bold; color: ${corPrimaria}; margin-top: 4px; }
-        .loyalty { border: 1px dashed ${corSecundaria}; color: #444; font-size: 9px; margin-top: 8px; padding: 6px; text-align: center; }
-        .obs { font-size: 9px; color: #666; white-space: pre-wrap; overflow-wrap: anywhere; }
-        .bloco { font-size: 9px; text-align: center; color: #888; }
+        .loyalty { border: 1px dashed ${corSecundaria}; color: #000; font-size: 10px; margin-top: 8px; padding: 6px; text-align: center; }
+        .obs { font-size: 10px; color: #000; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .bloco { font-size: 10px; text-align: center; color: #000; }
         .signature { padding-top: 20px; margin-bottom: 8px; }
         .signature-line { border-bottom: 1px solid #666; margin: 0 20px 4px 20px; }
-        .signature-label { font-size: 9px; text-align: center; color: #888; }
+        .signature-label { font-size: 10px; text-align: center; color: #000; }
         .footer { border-top: 1px dashed #666; padding-top: 8px; text-align: center; }
-        .footer-text { font-size: 9px; color: #888; }
-        .footer-slogan { font-size: 8px; color: #aaa; margin-top: 4px; }
+        .footer-text { font-size: 10px; color: #000; }
+        .footer-slogan { font-size: 10px; color: #000; margin-top: 4px; }
       </style>
     </head>
     <body>
@@ -372,7 +371,9 @@ export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSD
 
       <div class="rol-info">
         <div class="rol-title">ROL DE LAVANDERIA</div>
-        <div class="rol-number">Nº ${osNumero} - ${escapeHtml(data.dataEmissao.toLocaleDateString('pt-BR'))} ${escapeHtml(data.dataEmissao.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))}</div>
+        <div class="rol-number">Nº ${osNumero}</div>
+        <div class="client-info"><strong>Entrada:</strong> ${formatRolDate(data.dataEntrada ?? data.dataEmissao)}</div>
+        <div class="client-info previsao"><strong>Previsão de entrega:</strong> ${data.previsaoEntrega ? formatRolDate(data.previsaoEntrega) : "Não informada"}</div>
          <div class="rol-barcode">${generateRolBarcodeSvg(buildOrderScanCode(data.numero))}<span class="rol-barcode-label">${osNumero}</span></div>
       </div>
 
@@ -382,7 +383,6 @@ export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSD
         ${data.clienteTelefone ? `<div class="client-info"><strong>Tel:</strong> ${escapeHtml(data.clienteTelefone)}</div>` : ''}
          ${addressLines(data.clienteEndereco) ? `<div class="client-info"><strong>Endereço:</strong><br />${addressLines(data.clienteEndereco)}</div>` : ''}
          ${data.atendenteNome ? `<div class="client-info"><strong>Atendente:</strong> ${escapeHtml(data.atendenteNome)}</div>` : ''}
-        ${config.previsaoEntrega && data.previsaoEntrega ? `<div class="client-info previsao"><strong>Previsão:</strong> ${data.previsaoEntrega.toLocaleDateString('pt-BR')}</div>` : ''}
         <div class="client-info"><strong>Recebimento:</strong> ${recebimentoLabel}</div>
         <div class="client-info"><strong>Modalidade de entrega:</strong> ${entregaLabel}</div>
       </div>
@@ -401,10 +401,11 @@ export function generateROLHTMLWithData(config: ROLPreviewConfig, data: PrintOSD
             <div class="item-row">
               <span class="item-qty">${escapeHtml(formatRolQuantity(item.quantidade))} ${escapeHtml(formatRolUnit(item.unidade))}</span>
               <span class="item-name">${escapeHtml(item.nome)}</span>
-               <span class="item-operation">—</span>
+               <span class="item-operation">${escapeHtml(item.operacao?.short || "—")}</span>
               ${config.tipoPreco ? `<span class="item-unit">${item.precoUnitario.toFixed(2)}</span><span class="item-total">${item.subtotal.toFixed(2)}</span>` : ''}
             </div>
             ${item.detalhes ? `<div class="item-details">${escapeHtml(item.detalhes)}</div>` : ''}
+            ${!item.operacao ? '<div class="item-details">Operação: Não informada</div>' : ''}
           </div>
         `).join('')}
       </div>
@@ -484,18 +485,18 @@ export function generateROLDisponibilidadeHTMLWithData(config: ROLPreviewConfig,
         @page { size: ${width} auto; margin: 0; }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html { width: 100%; max-width: ${printableWidth}; margin: 0 auto; overflow-x: hidden; }
-        body { font-family: ${fontFamily}; width: 100%; max-width: ${printableWidth}; margin: 0 auto; padding: ${margemSuperior}px ${margemLateral}px; font-size: 10px; line-height: 1.3; color: #111; overflow-x: hidden; }
+        body { font-family: ${fontFamily}; width: 100%; max-width: ${printableWidth}; margin: 0 auto; padding: ${margemSuperior}px ${margemLateral}px; font-size: 10px; font-weight: 600; line-height: 1.3; color: #000; overflow-x: hidden; }
         img, svg, table { max-width: 100%; }
         .header { text-align: center; border-bottom: 1px solid #111; padding-bottom: 7px; margin-bottom: 7px; }
         .logo { max-height: 40px; max-width: 70%; margin-bottom: 5px; }
         .company { font-size: 13px; font-weight: bold; text-transform: uppercase; }
-        .muted { color: #444; font-size: 9px; }
+        .muted { color: #000; font-size: 10px; }
         .title { text-align: center; font-size: 14px; font-weight: bold; margin: 4px 0 8px; }
         .section { border-top: 1px solid #111; padding-top: 6px; margin-top: 7px; }
         .section-title { text-align: center; font-weight: bold; text-decoration: underline; margin-bottom: 5px; }
         .row { display: flex; justify-content: space-between; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
         .client { line-height: 1.45; }
-        table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 9px; overflow-wrap: anywhere; }
+        table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 10px; overflow-wrap: anywhere; }
         th, td { border-bottom: 1px solid #777; padding: 3px 1px; text-align: left; vertical-align: top; }
         th { font-weight: bold; }
         th:last-child, td:last-child { text-align: right; }
@@ -515,6 +516,7 @@ export function generateROLDisponibilidadeHTMLWithData(config: ROLPreviewConfig,
       </div>
       <div class="title">ROL DISPONÍVEL: ${osNumero}</div>
       <div class="row"><span>Data de disponibilidade: ${formatRolDate(new Date(), true)}</span><span>Atendido por: ${escapeHtml(data.atendenteNome || "—")}</span></div>
+      <div class="row"><span>Entrada: ${formatRolDate(data.dataEntrada ?? data.dataEmissao)}</span><span>Previsão de entrega: ${data.previsaoEntrega ? formatRolDate(data.previsaoEntrega) : "Não informada"}</span></div>
 
       <div class="section client">
         <div class="section-title">DADOS DO CLIENTE</div>
@@ -526,7 +528,7 @@ export function generateROLDisponibilidadeHTMLWithData(config: ROLPreviewConfig,
       <div class="section">
         <div class="section-title">PEÇAS DISPONÍVEIS</div>
         <table><thead><tr><th>ROL</th><th>ENTRADA</th><th>PEÇA</th><th>LOCAL</th><th>QTD.</th></tr></thead>
-          <tbody>${data.itens.map((item) => `<tr><td>${osNumero}</td><td>${formatRolDate(data.dataEmissao)}</td><td>${escapeHtml(item.nome)}${item.detalhes ? `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(item.detalhes)}</div>` : ""}</td><td>${escapeHtml(item.posicaoPrateleira || "—")}</td><td>${escapeHtml(`${formatRolQuantity(item.quantidade)} ${formatRolUnit(item.unidade)}`)}</td></tr>`).join("")}</tbody>
+          <tbody>${data.itens.map((item) => `<tr><td>${osNumero}</td><td>${formatRolDate(data.dataEntrada ?? data.dataEmissao)}</td><td>${escapeHtml(item.nome)}${item.detalhes ? `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(item.detalhes)}</div>` : ""}${!item.operacao ? '<div>Operação: Não informada</div>' : ""}</td><td>${escapeHtml(item.posicaoPrateleira || "—")}</td><td>${escapeHtml(`${formatRolQuantity(item.quantidade)} ${formatRolUnit(item.unidade)}`)}</td></tr>`).join("")}</tbody>
         </table>
         <div class="row total" style="margin-top: 5px;"><span>VOLUMES DISPONÍVEIS:</span><span>${escapeHtml(formatRolQuantitySummary(data.itens))}</span></div>
       </div>

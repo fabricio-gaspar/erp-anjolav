@@ -54,114 +54,14 @@ const TABLES = [
 const TABLE_SET = new Set<string>(TABLES);
 const EXPORT_PAGE_SIZE = 500;
 const EXPORT_MAX_ROWS_PER_TABLE = 100_000;
-const PROTECTED_FROM_DELETION = new Set(["funcionarios", "modulo_permissoes"]);
-const DELETION_ORDER = [
-  "notificacoes_enviadas",
-  "mensagens_log",
-  "historico_envios",
-  "historico_producao",
-  "lotes_ordens",
-  "paradas_rota",
-  "itens_lancamento",
-  "itens_lancamento_cliente",
-  "itens_ordem_servico",
-  "itens_contrato_aluguel",
-  "lancamentos_fatura",
-  "asaas_webhook_events",
-  "caixa_movimentacoes",
-  "movimentacoes_estoque",
-  "folha_beneficios",
-  "precos_especiais",
-  "configuracoes_cliente",
-  "configuracoes_pagamento_cliente",
-  "enderecos_clientes",
-  "lancamentos",
-  "lancamentos_cliente",
-  "orcamentos",
-  "faturas",
-  "ordens_servico",
-  "rotas_entrega",
-  "lotes_producao",
-  "agendamentos",
-  "eventos_agenda",
-  "contratos_aluguel",
-  "contas_pagar",
-  "folha_pagamento",
-  "caixas",
-  "asaas_charges",
-  "estoque_produtos",
-  "motoristas",
-  "veiculos",
-  "fornecedores",
-  "produtos",
-  "clientes",
-] as const;
-
-// Limpeza explícita do tenant atual para bases de teste. Configurações,
-// equipe, permissões, unidades e auditoria ficam preservadas para não bloquear
-// o acesso nem desmontar a operação administrativa.
-const TEST_DATA_DELETION_ORDER = Array.from(new Set([
-  "mensagens_log_eventos",
-  "pdv_cash_operation_requests",
-  "pdv_pagamentos",
-  "pdv_credit_ledger",
-  "fidelidade_lancamentos",
-  "ordem_anexos",
-  "nfse_documentos",
-  "cliente_operacoes",
-  "estoque_saldos",
-  "pdv_capacidades_diarias",
-  "produto_operacoes",
-  ...DELETION_ORDER,
-  "pdv_credit_accounts",
-  "fidelidade_configuracoes",
-])) as string[];
-
-const DELETE_DEPENDENCIES: Record<string, string[]> = {
-  ordens_servico: [
-    "mensagens_log_eventos",
-    "notificacoes_enviadas",
-    "mensagens_log",
-    "historico_producao",
-    "qualidade_movimentos",
-    "lotes_ordens",
-    "paradas_rota",
-    "ordem_anexos",
-    "itens_lancamento",
-    "itens_lancamento_cliente",
-    "itens_ordem_servico",
-    "lancamentos_fatura",
-    "pdv_credit_ledger",
-    "pdv_pagamentos",
-    "caixa_movimentacoes",
-    "fidelidade_lancamentos",
-    "lancamentos",
-    "lancamentos_cliente",
-  ],
-};
-
-function expandDeletionTables(requested: string[]): string[] {
-  const expanded = new Set(requested);
-  const visit = (table: string) => {
-    for (const dependency of DELETE_DEPENDENCIES[table] ?? []) {
-      if (expanded.has(dependency)) continue;
-      expanded.add(dependency);
-      visit(dependency);
-    }
-  };
-  requested.forEach(visit);
-  return TEST_DATA_DELETION_ORDER.filter((table) => expanded.has(table));
-}
-
 type Operation = "stats" | "export-manifest" | "export-page" | "import-page" | "delete-table" | "delete-tables" | "delete-test-data" | "delete-all";
 
 interface DataAdminRequest {
   operation?: Operation;
+  expectedTenantId?: string;
   table?: string;
   offset?: number;
   records?: Array<Record<string, unknown>>;
-  tables?: string[];
-  confirmation?: string;
 }
 
 function destructiveOperationsEnabled(): boolean {
@@ -197,28 +97,37 @@ Deno.serve(async (req) => {
     return jsonResponse(req, { error: "JSON inválido" }, 400);
   }
   const body = parsedBody.value as DataAdminRequest;
+  if (body.expectedTenantId !== undefined && body.expectedTenantId !== authorization.tenantId) {
+    return jsonResponse(req, { error: "A empresa ativa mudou. Reabra a ferramenta na empresa desejada." }, 409);
+  }
+
+  // This endpoint is shared by live tenants. Table-wide deletion cannot
+  // distinguish real records from fixtures and is never available here.
+  if (body.operation === "delete-table" || body.operation === "delete-tables"
+    || body.operation === "delete-test-data" || body.operation === "delete-all") {
+    return jsonResponse(req, { error: "A limpeza por tabela está bloqueada para proteger dados reais." }, 403);
+  }
 
   try {
     if (body.operation === "stats") {
       const counts: Record<string, number> = {};
-      for (const table of TABLES) {
-        const { count, error } = await supabase
-          .from(table)
-          .select("id", { count: "exact", head: true })
-          .eq("tenant_id", authorization.tenantId);
-        if (error) {
-          console.error("Falha ao contar tabela", { table, errorCode: error.code });
-          return jsonResponse(req, { error: "Não foi possível calcular os indicadores" }, 500);
-        }
-        counts[table] = count ?? 0;
+      const concurrency = 4;
+      for (let start = 0; start < TABLES.length; start += concurrency) {
+        const batch = TABLES.slice(start, start + concurrency);
+        const results = await Promise.all(batch.map(async table => {
+          const { count, error } = await supabase.from(table)
+            .select("id", { count: "exact", head: true })
+            .eq("tenant_id", authorization.tenantId);
+          if (error || count === null) throw new Error("Falha ao contar registros em " + table);
+          return [table, count] as const;
+        }));
+        for (const [table, count] of results) counts[table] = count;
       }
       return jsonResponse(req, {
         data: {
           counts,
           destructiveEnabled: destructiveOperationsEnabled(),
-          // requireAdmin já confirmou tenant ativo, funcionário ativo e perfil
-          // owner/admin. A confirmação textual continua obrigatória na interface.
-          canDeleteTestData: true,
+          canDeleteTestData: false,
         },
       });
     }
@@ -257,16 +166,10 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { data: { rows: data ?? [], count } });
     }
 
-    const deletionOperation = body.operation === "delete-table" || body.operation === "delete-tables" || body.operation === "delete-test-data";
-    if (!destructiveOperationsEnabled() && !deletionOperation) {
-      return jsonResponse(
-        req,
-        { error: "Importação e limpeza total estão desabilitadas neste ambiente" },
-        403,
-      );
-    }
-
     if (body.operation === "import-page") {
+      if (!destructiveOperationsEnabled()) {
+        return jsonResponse(req, { error: "Importação desabilitada neste ambiente" }, 403);
+      }
       if (!validTable(body.table)) return jsonResponse(req, { error: "Tabela inválida" }, 400);
       if (!Array.isArray(body.records) || body.records.length < 1 || body.records.length > 250) {
         return jsonResponse(req, { error: "Lote de importação inválido" }, 400);
@@ -302,90 +205,6 @@ Deno.serve(async (req) => {
         .upsert(tenantRecords, { onConflict: "id", ignoreDuplicates: false });
       if (error) throw error;
       return jsonResponse(req, { data: { imported: body.records.length } });
-    }
-
-    if (body.operation === "delete-table") {
-      body.tables = body.table ? [body.table] : [];
-    }
-
-    if (body.operation === "delete-table" || body.operation === "delete-tables") {
-      const requestedTables = Array.isArray(body.tables) ? [...new Set(body.tables)] : [];
-      if (
-        requestedTables.length === 0 ||
-        requestedTables.length > 50 ||
-        requestedTables.some((table) => !validTable(table) || PROTECTED_FROM_DELETION.has(table))
-      ) {
-        return jsonResponse(req, { error: "Uma ou mais entidades não podem ser apagadas por esta interface" }, 400);
-      }
-      const expectedConfirmation = body.operation === "delete-table"
-        ? `EXCLUIR:${requestedTables[0]}`
-        : "EXCLUIR SELECIONADOS";
-      if (body.confirmation !== expectedConfirmation) {
-        return jsonResponse(req, { error: "Confirmação inválida" }, 400);
-      }
-
-      let deletedTables = 0;
-      const errors: string[] = [];
-      const deletionTables = expandDeletionTables(requestedTables);
-      for (const table of deletionTables) {
-        const { error } = await supabase
-          .from(table)
-          .delete({ count: "exact" })
-          .eq("tenant_id", authorization.tenantId)
-          .not("id", "is", null);
-        if (error) {
-          console.error("Falha ao apagar entidade", { table, errorCode: error.code });
-          errors.push(table);
-        } else {
-          deletedTables += 1;
-        }
-      }
-      return jsonResponse(req, {
-        data: { deleted: deletedTables, errors, requested: requestedTables, expanded: deletionTables },
-      });
-    }
-
-    if (body.operation === "delete-all") {
-      if (body.confirmation !== "ZERAR DADOS OPERACIONAIS") {
-        return jsonResponse(req, { error: "Confirmação inválida" }, 400);
-      }
-
-      let deletedTables = 0;
-      const errors: string[] = [];
-      for (const table of DELETION_ORDER) {
-        const { error } = await supabase.from(table).delete()
-          .eq("tenant_id", authorization.tenantId).not("id", "is", null);
-        if (error) {
-          console.error("Falha ao limpar tabela", { table, errorCode: error.code });
-          errors.push(table);
-        } else {
-          deletedTables += 1;
-        }
-      }
-      return jsonResponse(req, { data: { deleted: deletedTables, errors } });
-    }
-
-    if (body.operation === "delete-test-data") {
-      if (body.confirmation !== "ZERAR DADOS DE TESTE") {
-        return jsonResponse(req, { error: "Confirmação inválida" }, 400);
-      }
-
-      let deletedTables = 0;
-      const errors: string[] = [];
-      for (const table of TEST_DATA_DELETION_ORDER) {
-        const { error } = await supabase
-          .from(table)
-          .delete()
-          .eq("tenant_id", authorization.tenantId)
-          .not("id", "is", null);
-        if (error) {
-          console.error("Falha ao limpar dados de teste", { table, errorCode: error.code });
-          errors.push(table);
-        } else {
-          deletedTables += 1;
-        }
-      }
-      return jsonResponse(req, { data: { deleted: deletedTables, errors } });
     }
 
     return jsonResponse(req, { error: "Operação inválida" }, 400);

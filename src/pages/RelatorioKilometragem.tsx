@@ -71,11 +71,15 @@ export default function RelatorioKilometragem({ embedded = false }: { embedded?:
   const [filterMotorista, setFilterMotorista] = useState("todos");
   const [filterVeiculo, setFilterVeiculo] = useState("todos");
 
+  const [requested, setRequested] = useState(false);
+  const [loadedRange, setLoadedRange] = useState("");
   const range = getRange(periodo, customStart, customEnd);
 
-  const { data: rotas, isLoading, isError, error, refetch } = useQuery({
+  const periodKey = range.start + "/" + range.end;
+  const valid = periodo !== "personalizado" || Boolean(customStart && customEnd && customStart <= customEnd);
+  const { data: fetchedRoutes, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["relatorio_km", activeTenant?.id, session?.user.id, activeArea, range.start, range.end],
-    enabled: Boolean(activeTenant?.id && session?.user.id),
+    enabled: requested && valid && Boolean(activeTenant?.id && session?.user.id),
     queryFn: async () => {
       if (!activeTenant?.id || !session?.user.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para consultar quilometragem");
@@ -103,6 +107,7 @@ export default function RelatorioKilometragem({ embedded = false }: { embedded?:
     },
   });
 
+  const rotas = loadedRange === periodKey ? fetchedRoutes : undefined;
   const motoristas = useMemo(() => {
     if (!rotas) return [];
     const map = new Map<string, MotoristaResumo>();
@@ -157,7 +162,7 @@ export default function RelatorioKilometragem({ embedded = false }: { embedded?:
           title="Relatório de quilometragem"
           description="Consulte rotas concluídas e quilômetros percorridos por motorista no período"
           actions={(
-            <Button variant="outline" onClick={exportCSV} disabled={isLoading || isError || !rotas?.length} className="w-full gap-2 sm:w-auto">
+            <Button variant="outline" onClick={exportCSV} disabled={!requested || isLoading || isError || !rotas?.length} className="w-full gap-2 sm:w-auto">
               <Download className="h-4 w-4" />Exportar CSV
             </Button>
           )}
@@ -167,7 +172,7 @@ export default function RelatorioKilometragem({ embedded = false }: { embedded?:
         <div className="page-toolbar flex-wrap items-end">
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1 block">Período</label>
-            <Select value={periodo} onValueChange={(v) => setPeriodo(v as Periodo)}>
+            <Select value={periodo} onValueChange={(v) => { setRequested(false); setLoadedRange(""); setFilterMotorista("todos"); setFilterVeiculo("todos"); setPeriodo(v as Periodo); }}>
               <SelectTrigger className="w-[160px]">
                 <SelectValue />
               </SelectTrigger>
@@ -183,25 +188,31 @@ export default function RelatorioKilometragem({ embedded = false }: { embedded?:
             <>
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1 block">De</label>
-                <Input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="w-[160px]" />
+                <Input type="date" value={customStart} onChange={(e) => { setRequested(false); setLoadedRange(""); setFilterMotorista("todos"); setFilterVeiculo("todos"); setCustomStart(e.target.value); } } className="w-[160px]" />
               </div>
               <div>
                 <label className="text-xs font-medium text-muted-foreground mb-1 block">Até</label>
-                <Input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="w-[160px]" />
+                <Input type="date" value={customEnd} onChange={(e) => { setRequested(false); setLoadedRange(""); setFilterMotorista("todos"); setFilterVeiculo("todos"); setCustomEnd(e.target.value); } } className="w-[160px]" />
               </div>
             </>
           )}
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1 block" htmlFor="km-motorista">Motorista</label>
-            <select id="km-motorista" value={filterMotorista} onChange={e => setFilterMotorista(e.target.value)} className="h-10 w-[190px] rounded-md border bg-background px-3 text-sm"><option value="todos">Todos</option>{motoristaOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+            <select id="km-motorista" value={filterMotorista} onChange={e => { setRequested(false); setFilterMotorista(e.target.value); } } className="h-10 w-[190px] rounded-md border bg-background px-3 text-sm"><option value="todos">Todos</option>{motoristaOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
           </div>
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1 block" htmlFor="km-veiculo">Veículo</label>
-            <select id="km-veiculo" value={filterVeiculo} onChange={e => setFilterVeiculo(e.target.value)} className="h-10 w-[190px] rounded-md border bg-background px-3 text-sm"><option value="todos">Todos</option>{veiculoOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+            <select id="km-veiculo" value={filterVeiculo} onChange={e => { setRequested(false); setFilterVeiculo(e.target.value); } } className="h-10 w-[190px] rounded-md border bg-background px-3 text-sm"><option value="todos">Todos</option>{veiculoOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
           </div>
         </div>
 
-        {isError ? (
+        <Button disabled={!valid || (requested && isLoading)} onClick={() => {
+          setLoadedRange(periodKey);
+          if (requested) void refetch();
+          setRequested(true);
+        }}>Consultar quilometragem</Button>
+        {!valid && <p role="alert" className="text-sm text-destructive">Informe as duas datas em ordem cronológica.</p>}
+        {!requested ? null : isLoading ? <p role="status">Carregando rotas…</p> : isError ? (
           <Card className="p-6 text-center" role="alert">
             <p className="font-semibold">Não foi possível carregar as rotas</p>
             <p className="mt-1 text-sm text-muted-foreground">{error instanceof Error && error.message.startsWith("O relatório atingiu") ? error.message : "Tente novamente para consultar o período."}</p>

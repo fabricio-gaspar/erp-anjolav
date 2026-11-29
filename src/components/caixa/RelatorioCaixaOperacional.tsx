@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { CalendarDays, Download, Printer, RefreshCw } from "lucide-react";
@@ -13,6 +14,7 @@ export type RelatorioCaixaView = "geral" | "movimentos" | "rols" | "baixas";
 
 interface RelatorioCaixaOperacionalProps {
   view: RelatorioCaixaView;
+  manual?: boolean;
   selectedDay: Date;
   onSelectedDayChange: (date: Date) => void;
   endDay?: Date;
@@ -45,9 +47,11 @@ const exportRows = (view: RelatorioCaixaView, data: CashReportOperationalData) =
   ];
 };
 
-export function RelatorioCaixaOperacional({ view, selectedDay, onSelectedDayChange, endDay, onEndDayChange }: RelatorioCaixaOperacionalProps) {
-  const report = useRelatorioCaixaOperacional(selectedDay, endDay ?? selectedDay);
-  const data = report.data;
+export function RelatorioCaixaOperacional({ view, selectedDay, onSelectedDayChange, endDay, onEndDayChange, manual = false }: RelatorioCaixaOperacionalProps) {
+  const [requested, setRequested] = useState(false);
+  const active = !manual || requested;
+  const report = useRelatorioCaixaOperacional(selectedDay, endDay ?? selectedDay, active);
+  const data = active ? report.data : undefined;
 
   const exportCsv = () => {
     if (!data) return;
@@ -81,7 +85,7 @@ export function RelatorioCaixaOperacional({ view, selectedDay, onSelectedDayChan
               value={format(selectedDay, "yyyy-MM-dd")}
               onChange={(event) => {
                 const [year, month, day] = event.target.value.split("-").map(Number);
-                if (year && month && day) onSelectedDayChange(new Date(year, month - 1, day));
+                if (year && month && day) { setRequested(false); onSelectedDayChange(new Date(year, month - 1, day)); }
               }}
               className="h-8 w-[142px] border-0 p-0 text-sm shadow-none"
             />
@@ -90,16 +94,16 @@ export function RelatorioCaixaOperacional({ view, selectedDay, onSelectedDayChan
             <span className="text-sm text-muted-foreground">até</span>
             <Input id="cash-report-end-date" type="date" aria-label="Data final" min={format(selectedDay, "yyyy-MM-dd")} value={format(endDay, "yyyy-MM-dd")} onChange={(event) => {
               const [year, month, day] = event.target.value.split("-").map(Number);
-              if (year && month && day) onEndDayChange(new Date(year, month - 1, day));
+              if (year && month && day) { setRequested(false); onEndDayChange(new Date(year, month - 1, day)); }
             }} className="h-8 w-[142px] border-0 p-0 text-sm shadow-none" />
           </label>}
-          <Button variant="outline" size="sm" className="h-10 gap-2" onClick={() => void report.refetch()} disabled={report.isFetching}>
-            <RefreshCw className={report.isFetching ? "h-4 w-4 animate-spin" : "h-4 w-4"} /> Atualizar
+          <Button variant="outline" size="sm" className="h-10 gap-2" onClick={() => active ? void report.refetch() : setRequested(true)} disabled={active && report.isFetching}>
+            <RefreshCw className={report.isFetching ? "h-4 w-4 animate-spin" : "h-4 w-4"} /> {manual ? "Consultar" : "Atualizar"}
           </Button>
           <Button variant="outline" size="sm" className="h-10 gap-2" onClick={exportCsv} disabled={!data}>
             <Download className="h-4 w-4" /> CSV
           </Button>
-          <Button variant="outline" size="sm" className="h-10 gap-2" onClick={() => window.print()}>
+          <Button variant="outline" size="sm" className="h-10 gap-2" disabled={!data} onClick={() => window.print()}>
             <Printer className="h-4 w-4" /> Imprimir
           </Button>
         </div>
@@ -112,7 +116,7 @@ export function RelatorioCaixaOperacional({ view, selectedDay, onSelectedDayChan
       )}
       {data && !data.operationScoped && !data.cashBalancesAvailable && view === "geral" && <p className="rounded-md border bg-muted/30 px-3 py-2 text-sm text-muted-foreground" role="note">O período não abrange integralmente a abertura e o fechamento de todos os caixas. A tabela mostra a movimentação líquida, sem apresentar saldos ou diferenças de fechamento incompletos.</p>}
 
-      {report.isLoading ? (
+      {!active ? null : report.isLoading ? (
         <Card className="flex min-h-48 items-center justify-center"><div className="h-7 w-7 animate-spin rounded-full border-b-2 border-primary" /></Card>
       ) : report.isError ? (
         report.error instanceof Error && report.error.message.startsWith("O período contém mais de 10.000")

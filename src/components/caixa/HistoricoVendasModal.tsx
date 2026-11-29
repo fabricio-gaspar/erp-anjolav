@@ -89,8 +89,8 @@ export function HistoricoVendasModal({
           status_pagamento,
           forma_pagamento,
           created_at,
-          clientes(razao_social, nome_fantasia),
-          itens_ordem_servico(quantidade)
+          clientes!tenant_fk_2588cd1c364cf512a021(razao_social, nome_fantasia),
+          itens_ordem_servico!tenant_fk_f8f4dd073af7bcbca3f5(quantidade)
         `)
         .in("numero", osNumeros);
 

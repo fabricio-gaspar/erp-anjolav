@@ -19,6 +19,7 @@ export interface ConfiguracaoGeral {
   template_boleto: string | null;
   template_transferencia: string | null;
   whatsapp_numero: string | null;
+  caixa_horario_fechamento: string | null;
   faturamento_limite_rols: number;
   faturamento_relatorios_ativo: boolean;
   faturamento_nfse_ativo: boolean;
@@ -50,9 +51,11 @@ export function useConfiguracoesGerais(enabled = true) {
     queryKey: ["configuracoes_gerais", tenantId],
     enabled: enabled && Boolean(tenantId),
     queryFn: async () => {
+      if (!tenantId) return null;
       const { data, error } = await supabase
         .from("configuracoes_gerais")
         .select("*")
+        .filter("tenant_id", "eq", tenantId)
         .maybeSingle();
       if (error) throw error;
       return data as ConfiguracaoGeral | null;
@@ -61,17 +64,20 @@ export function useConfiguracoesGerais(enabled = true) {
 
   const saveConfiguracao = useMutation({
     mutationFn: async (updates: ConfiguracaoGeralUpdate) => {
-      // Verifica se já existe um registro
-      const { data: existing } = await supabase
+      if (!tenantId) throw new Error("Empresa ativa não encontrada.");
+      const { data: existing, error: lookupError } = await supabase
         .from("configuracoes_gerais")
         .select("id")
+        .filter("tenant_id", "eq", tenantId)
         .maybeSingle();
+      if (lookupError) throw lookupError;
 
       if (existing) {
         const { data, error } = await supabase
           .from("configuracoes_gerais")
           .update(updates)
           .eq("id", existing.id)
+          .filter("tenant_id", "eq", tenantId)
           .select()
           .single();
         if (error) throw error;
@@ -79,14 +85,15 @@ export function useConfiguracoesGerais(enabled = true) {
       } else {
         const { data, error } = await supabase
           .from("configuracoes_gerais")
-          .insert(updates)
+          .insert({ ...updates, tenant_id: tenantId })
           .select()
           .single();
         if (error) throw error;
         return data;
       }
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["configuracoes_gerais", saved.tenant_id], saved);
       queryClient.invalidateQueries({ queryKey: ["configuracoes_gerais"] });
       toast.success("Configurações salvas com sucesso!");
     },

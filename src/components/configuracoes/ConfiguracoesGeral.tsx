@@ -1,3 +1,4 @@
+import { ResumoConfiguracao } from "./ResumoConfiguracao";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card } from "@/components/ui/card";
@@ -38,7 +39,6 @@ import {
   DollarSign,
   Settings2,
   Edit2,
-  Save,
   Palette,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -143,6 +143,8 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
 
   // Identidade Visual
   const [nomeEmpresa, setNomeEmpresa] = useState("AnjoLav");
+  const [previewWidth, setPreviewWidth] = useState("100%");
+  const [themeQuery, setThemeQuery] = useState("");
   const [temaAtual, setTemaAtual] = useState("padrao");
 
   // Dados de Pagamento
@@ -416,16 +418,16 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
   return (
     <div className="space-y-6">
       {section === "identidade" && (
-      <div className="space-y-6">
+      <div className="settings-identity">
         {/* Identidade Visual */}
-        <Card className="p-6">
+        <Card className="settings-brand-card">
           <div className="flex items-center gap-2 mb-4">
-            <Image className="w-5 h-5 text-amber-500" />
-            <h2 className="font-semibold text-foreground">Identidade Visual</h2>
+            <Image className="w-5 h-5 text-primary" />
+            <h2 className="font-semibold text-foreground">Nome e logomarca</h2>
           </div>
 
-          <div className="flex items-start gap-4 mb-4">
-            <div className="w-16 h-16 bg-muted rounded-lg flex items-center justify-center border-2 border-dashed overflow-hidden">
+          <div className="settings-logo-row">
+            <div className="w-16 h-16 shrink-0 bg-muted rounded-lg flex items-center justify-center border-2 border-dashed overflow-hidden">
               {logoUrl ? (
                 <img src={logoUrl} alt="Logo" className="w-full h-full object-contain" />
               ) : (
@@ -440,7 +442,7 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
                 onChange={handleLogoUpload}
                 className="hidden"
               />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button 
                   variant="outline" 
                   size="sm"
@@ -452,7 +454,7 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
                   ) : (
                     <Upload className="w-4 h-4 mr-2" />
                   )}
-                  {isUploadingLogo ? "Carregando..." : "Carregar Nova Logo"}
+                  {isUploadingLogo ? "Carregando..." : "Carregar logomarca"}
                 </Button>
                 {logoUrl && (
                   <Button 
@@ -473,37 +475,40 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
 
           <div className="mb-4">
             <div>
-              <Label className="text-xs text-muted-foreground">Nome da Empresa</Label>
+              <Label htmlFor="settings-company-name" className="text-sm">Nome da empresa</Label>
               <Input
+                id="settings-company-name"
                 value={nomeEmpresa}
                 onChange={(e) => setNomeEmpresa(e.target.value)}
                 placeholder="Nome da empresa"
-                className="max-w-sm"
+                className="mt-1.5"
               />
             </div>
           </div>
 
-          {/* Tema do Sistema */}
-          <div className="mb-4">
+        </Card>
+        <Card className="settings-theme-card">
             <div className="flex items-center gap-2 mb-3">
               <Palette className="w-4 h-4 text-primary" />
-              <Label className="text-sm font-semibold text-foreground">Tema do Sistema</Label>
+              <h2 className="font-semibold text-foreground">Temas disponíveis</h2>
             </div>
             <p className="text-xs text-muted-foreground mb-3">
-              Escolha um tema para personalizar todo o visual do sistema — sidebar, botões, ícones e links.
+              O tema define as cores dos menus, botões e links.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {TEMAS_DISPONIVEIS.map((tema) => {
+            <Input type="search" aria-label="Buscar tema" placeholder="Buscar tema…" value={themeQuery} onChange={e => setThemeQuery(e.target.value)} />
+            <div className="settings-theme-options mt-3">
+              {TEMAS_DISPONIVEIS.filter(tema => tema.nome.toLocaleLowerCase("pt-BR").includes(themeQuery.trim().toLocaleLowerCase("pt-BR"))).map((tema) => {
                 const isSelected = temaAtual === tema.id;
                 return (
                   <button
                     key={tema.id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => {
                       setTemaAtual(tema.id);
                       aplicarTema(tema.id);
                     }}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg border-2 transition-all text-left ${
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg border-2 transition-colors text-left ${
                       isSelected
                         ? "border-primary bg-primary/5 ring-1 ring-primary/30"
                         : "border-border hover:border-primary/40 hover:bg-accent/50"
@@ -513,7 +518,7 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
                       {tema.preview.map((cor, i) => (
                         <div
                           key={i}
-                          className="w-5 h-5 rounded-full border border-black/10"
+                          className="w-3.5 h-3.5 rounded-full border border-black/10"
                           style={{ backgroundColor: cor }}
                         />
                       ))}
@@ -526,13 +531,27 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
                 );
               })}
             </div>
+        </Card>
+        <Card className="settings-brand-preview">
+          <h2>Pré-visualização em tempo real</h2>
+          <div className="brand-devices" role="group" aria-label="Tamanho da prévia">
+            {[["Computador","100%"],["Tablet","78%"],["Celular","56%"]].map(([label,width]) =>
+              <button type="button" key={width} aria-pressed={previewWidth === width} onClick={() => setPreviewWidth(width)}>{label}</button>)}
           </div>
-
+          <div className="brand-sample" style={{width:previewWidth}}>
+            <div className="brand-sample-nav">{logoUrl && <img src={logoUrl} alt=""/>}<strong>{nomeEmpresa}</strong></div>
+            <div className="brand-sample-body"><strong>Painel administrativo</strong>
+              <div className="brand-sample-shortcuts"><span>Balcão</span><span>Agenda</span><span>Produção</span></div>
+            </div>
+          </div>
+          <p>Tema selecionado · {TEMAS_DISPONIVEIS.find(tema => tema.id === temaAtual)?.nome}</p>
+        </Card>
+        <div className="settings-form-actions">
           <Button onClick={handleSaveIdentidade} className="bg-primary hover:bg-primary/90" disabled={saveConfiguracao.isPending}>
             {saveConfiguracao.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Check className="w-4 h-4 mr-2" />}
-            Salvar Identidade
+            Salvar identidade
           </Button>
-        </Card>
+        </div>
       </div>
       )}
 
@@ -914,7 +933,7 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
           />
         </div>
 
-        <Button onClick={handleSaveWhatsApp} className="bg-primary hover:bg-primary/90" disabled={saveConfiguracao.isPending}>
+        <Button onClick={handleSaveWhatsApp} className="h-auto min-h-10 max-w-full whitespace-normal bg-primary hover:bg-primary/90" disabled={saveConfiguracao.isPending}>
           {saveConfiguracao.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <MessageSquare className="w-4 h-4 mr-2" />}
           Salvar Configurações WhatsApp
         </Button>
@@ -937,9 +956,12 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
 // Componente separado para Notificações
 function NotificacoesSection() {
   const { notificacoes, isLoading, updateNotificacao } = useNotificacoesConfig();
+  const [previewId, setPreviewId] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTemplate, setEditTemplate] = useState("");
 
+  const [busca, setBusca] = useState("");
+  const [situacao, setSituacao] = useState("todas");
   const eventoLabels: Record<string, string> = {
     rol_entrada: "ROL de entrada",
     rol_pronto_retirada: "ROL disponível para retirada",
@@ -986,6 +1008,11 @@ function NotificacoesSection() {
         <h2 className="font-semibold text-foreground">Notificações Automáticas</h2>
       </div>
 
+      <ResumoConfiguracao itens={[
+        { rotulo: "Regras de notificação", valor: notificacoes.length },
+        { rotulo: "Ativas", valor: notificacoes.filter(regra => regra.ativo).length },
+        { rotulo: "Inativas", valor: notificacoes.filter(regra => !regra.ativo).length },
+      ]} />
       <div className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-lg p-3 mb-4">
         <div className="flex items-center gap-2">
           <Info className="w-4 h-4 text-blue-500 flex-shrink-0" />
@@ -1007,105 +1034,41 @@ function NotificacoesSection() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="whatsapp">
-          <div className="space-y-3">
-            {whatsappNotifs.map((notif) => (
-              <div key={notif.id} className="border rounded-lg p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline">{eventoLabels[notif.evento] || notif.evento}</Badge>
-                    {notif.ativo ? (
-                      <Badge className="bg-green-100 text-green-700">Ativo</Badge>
-                    ) : (
-                      <Badge variant="secondary">Inativo</Badge>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch
-                      checked={notif.ativo}
-                      onCheckedChange={(checked) => handleToggle(notif.id, checked)}
-                      disabled={updateNotificacao.isPending}
-                    />
-                    {editingId === notif.id ? (
-                      <Button size="sm" onClick={() => handleSave(notif.id)} disabled={updateNotificacao.isPending}>
-                        <Save className="w-4 h-4 mr-1" />
-                        Salvar
-                      </Button>
-                    ) : (
-                      <Button size="sm" variant="outline" onClick={() => handleEdit(notif.id, notif.template)}>
-                        <Edit2 className="w-4 h-4 mr-1" />
-                        Editar
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                {editingId === notif.id ? (
-                  <Textarea
-                    value={editTemplate}
-                    onChange={(e) => setEditTemplate(e.target.value)}
-                    rows={4}
-                    className="font-mono text-sm"
-                    skipUppercase
-                  />
-                ) : (
-                  <p className="text-sm text-muted-foreground whitespace-pre-wrap bg-muted/50 p-2 rounded">
-                    {notif.template}
-                  </p>
-                )}
+        <div className="notification-filters"><Input type="search" value={busca} aria-label="Buscar regra" placeholder="Buscar por evento ou conteúdo…" onChange={e => setBusca(e.target.value)} />
+          <select value={situacao} aria-label="Situação da regra" onChange={e => setSituacao(e.target.value)}>
+            <option value="todas">Todas as situações</option><option value="ativas">Ativas</option><option value="inativas">Inativas</option>
+          </select></div>
+        {["whatsapp", "email"].map(canal => {
+          const regras = notificacoes.filter(regra => regra.canal === canal &&
+            (situacao === "todas" || regra.ativo === (situacao === "ativas")) &&
+            [eventoLabels[regra.evento], regra.evento, regra.template].join(" ").toLocaleLowerCase("pt-BR").includes(busca.trim().toLocaleLowerCase("pt-BR")));
+          const preview = regras.find(n => n.id === previewId) ?? regras[0];
+          return (
+            <TabsContent key={canal} value={canal} className="notification-workspace">
+              <div className="notification-list">
+                {!regras.length && <p role="status">Nenhuma regra corresponde aos filtros deste canal.</p>}
+                {regras.length > 0 && <table><thead><tr><th>Regra de notificação</th><th>Canal</th><th>Situação</th><th>Ações</th></tr></thead>
+                <tbody>{regras.map(regra => <tr key={regra.id} data-selected={preview?.id === regra.id}>
+                  <td><button type="button" onClick={() => setPreviewId(regra.id)}>{eventoLabels[regra.evento] || regra.evento}</button></td>
+                  <td>{canal === "whatsapp" ? "WhatsApp" : "E-mail"}</td>
+                  <td><span className="access-status" data-active={regra.ativo}>{regra.ativo ? "Ativa" : "Pausada"}</span></td>
+                  <td><div className="access-actions"><Switch checked={regra.ativo} aria-label={"Ativar " + (eventoLabels[regra.evento] || regra.evento)}
+                    disabled={updateNotificacao.isPending} onCheckedChange={ativo => handleToggle(regra.id, ativo)} />
+                    <Button variant="ghost" size="icon" aria-label={"Editar " + (eventoLabels[regra.evento] || regra.evento)}
+                    onClick={() => { setPreviewId(regra.id); handleEdit(regra.id, regra.template); }}><Edit2 size={16}/></Button></div></td>
+                </tr>)}</tbody></table>}
               </div>
-            ))}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="email">
-          <div className="space-y-3">
-            {emailNotifs.map((notif) => (
-              <div key={notif.id} className="border rounded-lg p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline">{eventoLabels[notif.evento] || notif.evento}</Badge>
-                    {notif.ativo ? (
-                      <Badge className="bg-green-100 text-green-700">Ativo</Badge>
-                    ) : (
-                      <Badge variant="secondary">Inativo</Badge>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch
-                      checked={notif.ativo}
-                      onCheckedChange={(checked) => handleToggle(notif.id, checked)}
-                      disabled={updateNotificacao.isPending}
-                    />
-                    {editingId === notif.id ? (
-                      <Button size="sm" onClick={() => handleSave(notif.id)} disabled={updateNotificacao.isPending}>
-                        <Save className="w-4 h-4 mr-1" />
-                        Salvar
-                      </Button>
-                    ) : (
-                      <Button size="sm" variant="outline" onClick={() => handleEdit(notif.id, notif.template)}>
-                        <Edit2 className="w-4 h-4 mr-1" />
-                        Editar
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                {editingId === notif.id ? (
-                  <Textarea
-                    value={editTemplate}
-                    onChange={(e) => setEditTemplate(e.target.value)}
-                    rows={4}
-                    className="font-mono text-sm"
-                    skipUppercase
-                  />
-                ) : (
-                  <p className="text-sm text-muted-foreground whitespace-pre-wrap bg-muted/50 p-2 rounded">
-                    {notif.template}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        </TabsContent>
+              {preview && <aside className="notification-inspector"><h3>Pré-visualização da notificação</h3>
+                <small>{canal === "whatsapp" ? "WhatsApp" : "E-mail"} · {eventoLabels[preview.evento] || preview.evento}</small>
+                <article>{preview.id === editingId ? editTemplate : preview.template}</article>
+                {preview.id === editingId && <><Label htmlFor="notification-template">Conteúdo da mensagem</Label>
+                  <Textarea id="notification-template" value={editTemplate} onChange={e => setEditTemplate(e.target.value)} rows={5} skipUppercase />
+                  <div className="access-actions"><Button size="sm" disabled={updateNotificacao.isPending} onClick={() => handleSave(preview.id)}>Salvar</Button>
+                  <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>Cancelar</Button></div></>}
+              </aside>}
+            </TabsContent>
+          );
+        })}
       </Tabs>
     </Card>
   );

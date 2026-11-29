@@ -22,14 +22,13 @@ export interface AgendamentoPendente {
  * Busca agendamentos de RETIRADA ainda não realizados (até hoje).
  * Esses entram como cards na primeira coluna do Kanban.
  */
-export function useAgendamentosRetiradaPendentes() {
+export function useAgendamentosRetiradaPendentes(enabled = true, day?: string) {
   const { activeArea } = useWorkspace();
   const { activeTenant, session } = useAuth();
   return useQuery({
-    queryKey: ["agendamentos_retirada_pendentes", session?.user.id, activeTenant?.id, activeArea],
-    refetchOnMount: "always",
-    enabled: Boolean(session?.user.id && activeTenant?.id),
-    queryFn: async () => {
+    queryKey: ["agendamentos_retirada_pendentes", session?.user.id, activeTenant?.id, activeArea, day],
+    enabled: enabled && Boolean(session?.user.id && activeTenant?.id),
+    queryFn: async ({ signal }) => {
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar retiradas");
       }
@@ -39,13 +38,13 @@ export function useAgendamentosRetiradaPendentes() {
         .select(`
           id, cliente_id, data, horario, motorista_id, observacoes, status,
           cliente:clientes!fk_agendamentos_cliente!inner(razao_social, classificacao, tenant_id),
-          motorista:motoristas(nome)
+          motorista:motoristas!tenant_fk_7783aa2fc413cdbbba51(nome)
         `)
         .filter("tenant_id", "eq", activeTenant.id)
         .filter("cliente.tenant_id", "eq", activeTenant.id)
         .eq("tipo", "retirada")
-        .lte("data", hoje)
         .in("status", ["agendado", "confirmado"]);
+      query = day ? query.eq("data", day) : query.lte("data", hoje);
 
       if (activeArea === "industrial") {
         query = query.in("cliente.classificacao", clientClassificationValuesForArea("industrial"));
@@ -55,7 +54,8 @@ export function useAgendamentosRetiradaPendentes() {
 
       const { data, error } = await query
         .order("data")
-        .order("horario");
+        .order("horario")
+        .abortSignal(signal);
       if (error) throw error;
       return (data || []) as unknown as AgendamentoPendente[];
     },

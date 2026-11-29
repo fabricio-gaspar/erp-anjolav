@@ -237,7 +237,7 @@ export function ReceberPagamentoModal({
               <p className="font-bold text-destructive">{formatCurrency(valorPendente)}</p>
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-2 rounded-lg border border-strong p-2 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-strong p-2 sm:gap-2">
             <div className="text-center"><p className="text-xs text-muted-foreground">Já pago</p><strong>{formatCurrency(valorPago)}</strong></div>
             <div className="text-center"><p className="text-xs text-muted-foreground">Nesta operação</p><strong>{formatCurrency(formasAdicionais.length ? totalCombinado : (Number.isFinite(amount) ? amount : 0))}</strong></div>
             <div className="text-center"><p className="text-xs text-muted-foreground">{pagamentosCombinados.some((row) => row.method === "PIX") ? "Saldo após confirmar PIX" : "Saldo após receber"}</p><strong>{formatCurrency(saldoAposEsteRecebimento)}</strong></div>
@@ -295,8 +295,9 @@ export function ReceberPagamentoModal({
 
           {formaPagamento !== "FIDELIDADE" && (
             <div className="pdv-receive-amount space-y-1.5">
-              <Label>Valor deste pagamento</Label>
+              <Label htmlFor="pdv-receive-value">Valor deste pagamento</Label>
               <CurrencyInput
+                id="pdv-receive-value"
                 value={valorPagamento}
                 onChange={(event) => {
                   setValorPagamento(event.target.value);
@@ -310,8 +311,8 @@ export function ReceberPagamentoModal({
           {formaPagamento === "DINHEIRO" && (
             <div className="pdv-receive-cash grid gap-2 rounded-lg border border-success/30 bg-success/5 p-2 sm:grid-cols-2">
               <div>
-                <Label>Valor entregue</Label>
-                <CurrencyInput value={valorEntregue} onChange={(event) => setValorEntregue(event.target.value)} className="mt-1" />
+                <Label htmlFor="pdv-receive-tendered">Valor entregue</Label>
+                <CurrencyInput id="pdv-receive-tendered" value={valorEntregue} onChange={(event) => setValorEntregue(event.target.value)} className="mt-1" />
               </div>
               <div className="flex flex-col items-center justify-center rounded-md bg-success/10 p-2">
                 <span className="text-xs text-muted-foreground">Troco</span>

@@ -50,6 +50,7 @@ interface PdvLayoutProps {
   /** Mantém a frente operacional com o chrome de balcão da referência. */
   variant?: "standard" | "front";
   operation?: PdvArea;
+  showDirectorySearch?: boolean;
 }
 
 const PDV_AREAS = ["residencial", "industrial"] as const;
@@ -83,6 +84,7 @@ export function PdvLayout({
   children,
   variant = "standard",
   operation: requestedOperation,
+  showDirectorySearch = true,
 }: PdvLayoutProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -169,17 +171,21 @@ export function PdvLayout({
                 Anjo<span className="text-blue-300">Lav</span>
               </span>
             </button>
-            <span className="hidden h-8 w-px bg-white/25 lg:block" aria-hidden="true" />
-            <form onSubmit={handleFrontSearch} className="pdv-app-search relative hidden w-[220px] xl:block 2xl:w-[300px]">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-300" />
-              <input
-                value={frontSearch}
-                onChange={(event) => setFrontSearch(event.target.value)}
-                placeholder="Buscar cliente..."
-                aria-label="Buscar cliente"
-                className="h-9 w-full rounded border border-white/20 bg-white/10 pl-9 pr-3 text-xs text-white placeholder:text-slate-300 outline-none transition focus:border-blue-200 focus:bg-white/15"
-              />
-            </form>
+            {showDirectorySearch && (
+              <>
+                <span className="hidden h-8 w-px bg-white/25 lg:block" aria-hidden="true" />
+                <form onSubmit={handleFrontSearch} className="pdv-app-search relative hidden w-[220px] xl:block 2xl:w-[300px]">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-300" />
+                  <input
+                    value={frontSearch}
+                    onChange={(event) => setFrontSearch(event.target.value)}
+                    placeholder="Buscar cliente..."
+                    aria-label="Buscar cliente"
+                    className="h-9 w-full rounded border border-white/20 bg-white/10 pl-9 pr-3 text-xs text-white placeholder:text-slate-300 outline-none transition focus:border-blue-200 focus:bg-white/15"
+                  />
+                </form>
+              </>
+            )}
           </div>
 
           <div aria-label="Contexto operacional" className="pdv-app-header__context scrollbar-hide flex min-w-0 items-center justify-end gap-2 overflow-x-auto text-sm">

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { BarChart3, ClipboardList, DollarSign, Lock, LockOpen, Package, Plus, RefreshCw } from "lucide-react";
@@ -17,14 +17,20 @@ import { RelatorioCaixaOperacional, type RelatorioCaixaView } from "@/components
 import { RelatorioItens } from "@/components/caixa/RelatorioItens";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { adminScopedHref, parseOperationFilter } from "@/lib/operations";
 
 type ReportTab = RelatorioCaixaView | "itens";
 const reportTabs: RelatorioCaixaView[] = ["geral", "movimentos", "rols", "baixas"];
 
 const HistoricoCaixas = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const inAdmin = useLocation().pathname === "/admin/financeiro/caixas";
+  const reportsPermission = usePermissaoModulo("relatorios");
   const tabParam = searchParams.get("tab") as ReportTab | null;
   const activeReportTab = tabParam && (tabParam === "itens" || reportTabs.includes(tabParam)) ? tabParam : "geral";
+  const showReportsHere = !inAdmin || (!reportsPermission.isLoading && !reportsPermission.allowed)
+    || Boolean(tabParam && activeReportTab === tabParam);
+  const title = inAdmin ? "Sessões de caixa" : "Relatórios de caixa";
   const [showFecharCaixa, setShowFecharCaixa] = useState(false);
   const [showAbrirCaixa, setShowAbrirCaixa] = useState(false);
   const [selectedReportDay, setSelectedReportDay] = useState<Date>(new Date());
@@ -50,12 +56,16 @@ const HistoricoCaixas = () => {
   };
 
   return (
-    <AppLayout title="Relatórios de caixa">
+    <AppLayout title={title}>
       <div className="page-shell">
         <PageHeader
           eyebrow="Financeiro e conferência"
-          title="Relatórios de caixa"
-          description="Consulte movimentações, ROLs, baixas e fechamentos do PDV."
+          title={title}
+          description={inAdmin ? "Consulte a situação do caixa e faça a abertura ou o fechamento."
+            : "Consulte movimentações, ROLs, baixas e fechamentos do PDV."}
+          actions={inAdmin && reportsPermission.allowed && (
+            <Button asChild variant="outline"><Link to={adminScopedHref("/admin/relatorios/central?consulta=caixa", parseOperationFilter(searchParams.get("operacao")))}>Relatório de caixa</Link></Button>
+          )}
         />
 
         {cashPermission.isLoading || (canOperateCash && isLoadingAberto) ? (
@@ -133,7 +143,7 @@ const HistoricoCaixas = () => {
           </Card>
         )}
 
-        <Card className="p-3 sm:p-6">
+        {showReportsHere && <Card className="p-3 sm:p-6">
           <Tabs value={activeReportTab} onValueChange={handleReportTabChange} className="space-y-6">
             <div className="max-w-full overflow-x-auto pb-1">
               <TabsList className="page-tabs-list min-w-max justify-start">
@@ -158,7 +168,7 @@ const HistoricoCaixas = () => {
               {itemStart && itemEnd && itemStart <= itemEnd ? <RelatorioItens startDate={new Date(`${itemStart}T00:00:00`)} endDate={new Date(`${itemEnd}T23:59:59`)} /> : <p role="alert" className="text-sm text-destructive">Informe um período válido.</p>}
             </TabsContent>
           </Tabs>
-        </Card>
+        </Card>}
       </div>
 
       {caixaAberto && (

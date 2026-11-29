@@ -29,7 +29,8 @@ import ContasReceberContent from "@/components/contas/ContasReceberContent";
 import { ConciliacaoFinanceiraContent } from "@/components/financeiro/ConciliacaoFinanceiraContent";
 import { format, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { adminScopedHref } from "@/lib/operations";
 
 const setorLabels: Record<SetorFinanceiro, { title: string; subtitle: string }> = {
   todos: { title: "Painel financeiro", subtitle: "Receitas, contas e conciliação das duas operações" },
@@ -39,17 +40,23 @@ const setorLabels: Record<SetorFinanceiro, { title: string; subtitle: string }> 
 
 const DashboardFinanceiro = () => {
   const { activeArea } = useWorkspace();
+  const inAdmin = useLocation().pathname.startsWith("/admin/");
+  const showLocalScope = !inAdmin && activeArea === "central";
+  const showReceivablesTab = !inAdmin && activeArea !== "central";
   const [searchParams, setSearchParams] = useSearchParams();
   const defaultSetor: SetorFinanceiro =
     activeArea === "industrial" ? "industrial" : activeArea === "residencial" ? "loja" : "todos";
   const [setorSelecionado, setSetorSelecionado] = useState<SetorFinanceiro>(defaultSetor);
   const [periodo, setPeriodo] = useState<PeriodoFinanceiro>(createDefaultFinancialPeriod);
   const [periodoDraft, setPeriodoDraft] = useState<PeriodoFinanceiro>(createDefaultFinancialPeriod);
-  const setor = activeArea === "central" ? setorSelecionado : defaultSetor;
-  const billingPath = activeArea === "central" ? "/admin/financeiro/lancamentos" : `/${activeArea}/lancamentos`;
-  const availableTabs = activeArea === "central"
-    ? ["resumo", "conciliacao", "faturamento"]
-    : ["resumo", "receber", "conciliacao", "faturamento"];
+  const setor = showLocalScope ? setorSelecionado : defaultSetor;
+  const areaFinanceira = setor === "todos" ? "central" : setor === "loja" ? "residencial" : "industrial";
+  const billingHref = (tab: string) => inAdmin || activeArea === "central"
+    ? adminScopedHref(`/admin/financeiro/lancamentos?tab=${tab}`, setor === "loja" ? "domestico" : setor === "industrial" ? "industrial" : "all")
+    : `/${activeArea}/lancamentos?tab=${tab}`;
+  const availableTabs = showReceivablesTab
+    ? ["resumo", "receber", "conciliacao", "faturamento"]
+    : ["resumo", "conciliacao", "faturamento"];
   const requestedTab = searchParams.get("tab") ?? "resumo";
   const activeTab = availableTabs.includes(requestedTab) ? requestedTab : "resumo";
   const setActiveTab = (tab: string) => {
@@ -105,7 +112,7 @@ const DashboardFinanceiro = () => {
               <TabsTrigger value="resumo" className="page-tab-trigger gap-2">
                 <LayoutDashboard className="h-4 w-4" /> Resumo
               </TabsTrigger>
-              {activeArea !== "central" && (
+              {showReceivablesTab && (
                 <TabsTrigger value="receber" className="page-tab-trigger gap-2">
                   <TrendingUp className="h-4 w-4" /> A receber
                 </TabsTrigger>
@@ -149,8 +156,7 @@ const DashboardFinanceiro = () => {
           </Card>
 
         <div className="space-y-4">
-        {/* Sector Toggle: only the Central panel can switch across sectors. */}
-        {activeArea === "central" && (
+        {showLocalScope && (
           <Tabs value={setorSelecionado} onValueChange={(v) => setSetorSelecionado(v as SetorFinanceiro)}>
             <TabsList className="page-tabs-list">
               <TabsTrigger value="todos" className="page-tab-trigger text-xs">Todos</TabsTrigger>
@@ -173,15 +179,15 @@ const DashboardFinanceiro = () => {
           isRetrying={isRetrying}
           onRetry={retry}
         >
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
-            <Card className="p-3 sm:p-4 border-l-4 border-l-primary min-w-0">
-              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-primary truncate">RESULTADO REGISTRADO</p>
+          <div className="admin-finance-totals grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
+            <Card className="admin-finance-result p-3 sm:p-4 border-l-4 border-l-primary min-w-0">
+              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-primary truncate">Resultado registrado</p>
               <p className="text-lg sm:text-2xl font-black text-primary mt-1 truncate">{formatCurrency(resultadoRegistrado)}</p>
               <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 hidden sm:block">Recebimentos menos pagamentos registrados</p>
             </Card>
 
             <Card className="p-3 sm:p-4 border-l-4 border-l-success min-w-0">
-              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-success truncate">RECEITAS</p>
+              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-success truncate">Receitas</p>
               <p className="text-lg sm:text-2xl font-black text-success mt-1 truncate">{formatCurrency(receitasTotais)}</p>
               <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 hidden sm:block">
                 Faturas pagas + recebimentos do PDV ({receitasCount})
@@ -189,13 +195,13 @@ const DashboardFinanceiro = () => {
             </Card>
 
             <Card className="p-3 sm:p-4 border-l-4 border-l-destructive min-w-0">
-              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-destructive truncate">DESPESAS</p>
+              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-destructive truncate">Despesas</p>
               <p className="text-lg sm:text-2xl font-black text-destructive mt-1 truncate">{formatCurrency(despesasTotais)}</p>
               <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 hidden sm:block">Apenas Pagas ({despesasCount})</p>
             </Card>
 
             <Card className="p-3 sm:p-4 border-l-4 border-l-violet-500 min-w-0">
-              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-violet-600 truncate">MARGEM OPERACIONAL</p>
+              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-violet-600 truncate">Margem operacional</p>
               <p className="text-lg sm:text-2xl font-black text-violet-600 mt-1">{margemOperacionalRegistrada}%</p>
               <p className="text-[10px] sm:text-xs text-muted-foreground mt-1 hidden sm:block">Sobre valores efetivamente registrados</p>
             </Card>
@@ -233,7 +239,7 @@ const DashboardFinanceiro = () => {
           isRetrying={isRetrying}
           onRetry={retry}
         >
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="admin-finance-status grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Card className="overflow-hidden">
               <div className="bg-success/10 border-b border-success/20 px-4 py-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-success">A RECEBER</span>
@@ -304,7 +310,7 @@ const DashboardFinanceiro = () => {
           )}
 
           {/* Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="admin-finance-status grid grid-cols-1 md:grid-cols-3 gap-4">
             <Card className="p-4">
               <div className="flex items-center gap-2 mb-3">
                 <AlertCircle className="w-4 h-4 text-destructive" />
@@ -376,14 +382,14 @@ const DashboardFinanceiro = () => {
         </div>
           </TabsContent>
 
-          {activeArea !== "central" && (
+          {showReceivablesTab && (
             <TabsContent value="receber" className="mt-0">
-              <ContasReceberContent />
+              <ContasReceberContent area={areaFinanceira} />
             </TabsContent>
           )}
 
           <TabsContent value="conciliacao" className="mt-0">
-            <ConciliacaoFinanceiraContent />
+            <ConciliacaoFinanceiraContent area={areaFinanceira} inicio={periodo.inicio} fim={periodo.fim} />
           </TabsContent>
 
           <TabsContent value="faturamento" className="mt-0">
@@ -393,8 +399,8 @@ const DashboardFinanceiro = () => {
                 Consulte faturas por período, abra relatórios e acompanhe notas fiscais e boletos no faturamento.
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button asChild><Link to={`${billingPath}?tab=faturas`}>Abrir faturas</Link></Button>
-                <Button asChild variant="outline"><Link to={`${billingPath}?tab=periodo`}>Conferir e fechar ROLs</Link></Button>
+                <Button asChild><Link to={billingHref("faturas")}>Abrir faturas</Link></Button>
+                <Button asChild variant="outline"><Link to={billingHref("periodo")}>Conferir e fechar ROLs</Link></Button>
               </div>
             </Card>
           </TabsContent>

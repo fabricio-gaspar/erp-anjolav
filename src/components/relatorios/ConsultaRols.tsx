@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { format, startOfMonth } from "date-fns";
+import { addDays, format, startOfMonth, subDays } from "date-fns";
 import { Download, Search } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
@@ -44,8 +44,9 @@ export function ConsultaRols({ selectedKind }: { selectedKind: RolsReportKind })
   const location = useLocation();
   const ordersPermission = usePermissaoModulo("ordens");
   const kind = selectedKind;
-  const [start, setStart] = useState(selectedKind === "a_retirar" ? "" : format(startOfMonth(new Date()), "yyyy-MM-dd"));
-  const [end, setEnd] = useState(selectedKind === "a_retirar" ? "" : format(new Date(), "yyyy-MM-dd"));
+  const pending = selectedKind === "a_retirar" || selectedKind === "abertos" || selectedKind === "producao";
+  const [start, setStart] = useState(pending ? "" : format(startOfMonth(new Date()), "yyyy-MM-dd"));
+  const [end, setEnd] = useState(pending ? "" : format(new Date(), "yyyy-MM-dd"));
   const [field, setField] = useState<Criteria["field"]>(selectedKind === "delivery" || selectedKind === "producao" || selectedKind === "taxas" ? "data_previsao_entrega" : "data_retirada");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("todos");
@@ -67,7 +68,8 @@ export function ConsultaRols({ selectedKind }: { selectedKind: RolsReportKind })
         if (criteria.end) q = q.lte(criteria.field, criteria.end);
         if (origins) q = q.in("origem", [...origins]);
         if (criteria.kind === "a_retirar") q = q.eq("status", "expedicao");
-        if (criteria.kind === "abertos" || criteria.kind === "producao") q = q.not("status", "in", '("entregue","cancelada","cancelado")');
+        if (criteria.kind === "abertos") q = q.not("status", "in", '("entregue","cancelada","cancelado")');
+        if (criteria.kind === "producao") q = q.not("status", "in", '("expedicao","entregue","cancelada","cancelado")');
         if (criteria.kind === "delivery" || criteria.kind === "taxas") q = q.eq("entrega_modalidade", "entrega").not("status", "in", '("cancelada","cancelado")');
         if (criteria.status !== "todos") q = q.eq("status", criteria.status);
         if (criteria.payment !== "todos") q = q.eq("status_pagamento", criteria.payment);
@@ -106,7 +108,7 @@ export function ConsultaRols({ selectedKind }: { selectedKind: RolsReportKind })
   if (!ordersPermission.allowed) return null;
   return <div className="space-y-4">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-base font-semibold">{REPORT_LABELS[kind]}</h2><p className="text-sm text-muted-foreground">{kind === "a_retirar" ? "Defina os filtros que desejar." : "Defina período e filtros para esta consulta."}</p></div>
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div onChange={() => setCriteria(null)} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <div className="space-y-1"><Label htmlFor="cr-field">Considerar data de</Label><select id="cr-field" value={field} onChange={e => setField(e.target.value as Criteria["field"])} className="h-10 w-full rounded-md border bg-background px-3 text-sm"><option value="data_retirada">Entrada</option><option value="data_previsao_entrega">Previsão de entrega</option></select></div>
       <div className="space-y-1"><Label htmlFor="cr-start">De</Label><Input id="cr-start" type="date" value={start} onChange={e => setStart(e.target.value)} /></div>
       <div className="space-y-1"><Label htmlFor="cr-end">Até</Label><Input id="cr-end" type="date" value={end} onChange={e => setEnd(e.target.value)} /></div>
@@ -114,13 +116,23 @@ export function ConsultaRols({ selectedKind }: { selectedKind: RolsReportKind })
       {kind !== "a_retirar" && <div className="space-y-1"><Label htmlFor="cr-status">Etapa do ROL</Label><select id="cr-status" value={status} onChange={e => setStatus(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm"><option value="todos">Todas as etapas</option><option value="retirada">Recebido</option><option value="separacao">Separação</option><option value="lavagem">Lavagem</option><option value="secagem">Secagem</option><option value="passadoria">Passadoria</option><option value="embalagem">Embalagem</option><option value="expedicao">Expedição</option><option value="entregue">Entregue</option><option value="cancelada">Cancelado</option></select></div>}
       <div className="space-y-1"><Label htmlFor="cr-payment">Pagamento</Label><select id="cr-payment" value={payment} onChange={e => setPayment(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm"><option value="todos">Todos</option><option value="pendente">Pendente</option><option value="parcial">Parcial</option><option value="pago">Pago</option></select></div>
     </div>
-    {kind === "a_retirar" && <p className="text-sm text-muted-foreground">Mostra ROLs em expedição, incluindo retirada no balcão e delivery. O período é opcional; abra o ROL para continuar o atendimento.</p>}
-    <div className="flex flex-wrap items-center gap-3"><Button disabled={(kind !== "a_retirar" && (!start || !end)) || Boolean(start && end && start > end)} onClick={() => setCriteria({kind,start,end,field,search,status,payment})}><Search className="mr-2 h-4 w-4" />Consultar</Button>{query.data && !query.data.truncated && <Button variant="outline" onClick={exportCsv} disabled={!rows.length}><Download className="mr-2 h-4 w-4" />Exportar CSV</Button>}</div>
+    <div className="flex flex-wrap items-center gap-2" aria-label="Atalhos de período">
+      <span className="text-sm text-muted-foreground">Período:</span>
+      {[
+        { label: "Hoje", from: new Date(), to: new Date() },
+        { label: "Amanhã", from: addDays(new Date(), 1), to: addDays(new Date(), 1) },
+        { label: "Próximos 7 dias", from: new Date(), to: addDays(new Date(), 6) },
+        { label: "Últimos 30 dias", from: subDays(new Date(), 29), to: new Date() },
+      ].map(preset => <Button key={preset.label} type="button" variant="outline" size="sm" onClick={() => { setCriteria(null); setStart(format(preset.from, "yyyy-MM-dd")); setEnd(format(preset.to, "yyyy-MM-dd")); }}>{preset.label}</Button>)}
+      {pending && <Button type="button" variant="outline" size="sm" onClick={() => { setCriteria(null); setStart(""); setEnd(""); }}>Todas as pendências</Button>}
+    </div>
+    {pending && <p className="text-sm text-muted-foreground">O período é opcional para incluir pendências de meses anteriores. Escolha a data de entrada ou de previsão conforme a consulta.</p>}
+    <div className="flex flex-wrap items-center gap-3"><Button disabled={(!pending && (!start || !end)) || Boolean(start && end && start > end)} onClick={() => setCriteria({kind,start,end,field,search,status,payment})}><Search className="mr-2 h-4 w-4" />Consultar</Button>{query.data && !query.isError && !query.isFetching && !query.data.truncated && <Button variant="outline" onClick={exportCsv} disabled={!rows.length}><Download className="mr-2 h-4 w-4" />Exportar CSV</Button>}</div>
     {start && end && start > end && <p role="alert" className="text-sm text-destructive">A data inicial deve ser anterior à data final.</p>}
     {criteria?.kind === "taxas" && <p className="text-sm text-muted-foreground">Taxas lançadas em ROLs de delivery; o total não corresponde necessariamente ao valor recebido. A distância cobrada é calculada em linha reta e é diferente dos quilômetros rodados pelo veículo. Pedidos anteriores podem não conter os dados da tarifa por KM.</p>}
     {criteria?.kind === "taxas" && query.data && !query.data.truncated && !query.isFetching && <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">Distância registrada</p><p className="font-semibold">{kmRows.length ? `${recordedKm.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} km` : "Não registrada"}</p></div><div className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">Parcela cobrada por KM</p><p className="font-semibold">{kmRows.length ? money(kmAmount) : "Não registrada"}</p></div><div className="rounded-lg border p-3"><p className="text-sm text-muted-foreground">Sem dados históricos do modelo</p><p className="font-semibold">{historicalWithoutModel} ROL(s)</p></div></div>}
     {query.isFetching && <p role="status">Carregando relatório…</p>}
-    {query.isError && <p role="alert" className="text-destructive">Não foi possível carregar os dados. Confira suas permissões e tente novamente.</p>}
-    {query.data && !query.isFetching && <><p className="text-sm">{rows.length} ROL(s){criteria?.kind === "taxas" && !query.data.truncated ? ` · Taxas lançadas: ${money(feeTotal)}` : ""}</p>{query.data.truncated && <p role="alert" className="text-destructive">A consulta atingiu o limite de 10.000 registros. Reduza o período para obter o resultado completo.</p>}<div className="max-h-[36rem] overflow-auto rounded-md border"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["ROL", "Cliente", "Entrada", "Previsão", "Situação", "Pagamento", "Total", "Taxa delivery", "Modelo", "Distância", "Base", "Valor por km", "Endereço"].map(h => <th key={h} className="whitespace-nowrap px-3 py-2">{h}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-t"><td className="px-3 py-2"><Link className="font-semibold text-primary underline-offset-4 hover:underline" to={orderLink(row.id)} aria-label={`Abrir ROL ${row.numero}`}>{row.numero}</Link></td><td className="px-3 py-2">{row.cliente?.nome_fantasia || row.cliente?.razao_social || "—"}</td><td className="px-3 py-2">{dateLabel(row.data_retirada)}</td><td className="px-3 py-2">{dateLabel(row.data_previsao_entrega)}</td><td className="px-3 py-2">{row.status}</td><td className="px-3 py-2">{row.status_pagamento || "—"}</td><td className="px-3 py-2">{money(row.valor_total)}</td><td className="px-3 py-2">{money(row.taxa_entrega)}</td><td className="px-3 py-2">{row.delivery_modelo_snapshot || "Não registrada"}</td><td className="px-3 py-2">{row.delivery_distancia_km_snapshot == null ? "—" : `${Number(row.delivery_distancia_km_snapshot).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} km`}</td><td className="px-3 py-2">{money(row.delivery_taxa_base_snapshot)}</td><td className="px-3 py-2">{money(row.delivery_taxa_km_snapshot)}</td><td className="px-3 py-2">{addressLabel(row.endereco_atendimento_snapshot)}</td></tr>)}</tbody></table>{!rows.length && <p className="p-4 text-sm">Nenhum ROL encontrado para os filtros selecionados.</p>}</div></>}
+    {query.isError && <p role="alert" className="text-destructive">Não foi possível carregar os dados. <button className="underline" onClick={() => void query.refetch()}>Tentar novamente</button></p>}
+    {query.data && !query.isError && !query.isFetching && <><p className="text-sm">{rows.length} ROL(s){query.data.truncated ? " carregados (resultado parcial)" : ""} · Data: {criteria?.field === "data_retirada" ? "entrada" : "previsão de entrega"}{criteria?.kind === "taxas" && !query.data.truncated ? ` · Taxas lançadas: ${money(feeTotal)}` : ""}</p>{query.data.truncated && <p role="alert" className="text-destructive">A consulta atingiu o limite de 10.000 registros. Reduza o período para obter o resultado completo.</p>}<div className="max-h-[36rem] overflow-auto rounded-md border"><table className="w-full text-left text-sm"><thead className="bg-muted"><tr>{["ROL", "Cliente", "Entrada", "Previsão", "Situação", "Pagamento", "Total", "Taxa delivery", "Modelo", "Distância", "Base", "Valor por km", "Endereço"].map(h => <th key={h} className="whitespace-nowrap px-3 py-2">{h}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-t"><td className="px-3 py-2"><Link className="font-semibold text-primary underline-offset-4 hover:underline" to={orderLink(row.id)} aria-label={`Abrir ROL ${row.numero}`}>{row.numero}</Link></td><td className="px-3 py-2">{row.cliente?.nome_fantasia || row.cliente?.razao_social || "—"}</td><td className="px-3 py-2">{dateLabel(row.data_retirada)}</td><td className="px-3 py-2">{dateLabel(row.data_previsao_entrega)}</td><td className="px-3 py-2">{row.status}</td><td className="px-3 py-2">{row.status_pagamento || "—"}</td><td className="px-3 py-2">{money(row.valor_total)}</td><td className="px-3 py-2">{money(row.taxa_entrega)}</td><td className="px-3 py-2">{row.delivery_modelo_snapshot || "Não registrada"}</td><td className="px-3 py-2">{row.delivery_distancia_km_snapshot == null ? "—" : `${Number(row.delivery_distancia_km_snapshot).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} km`}</td><td className="px-3 py-2">{money(row.delivery_taxa_base_snapshot)}</td><td className="px-3 py-2">{money(row.delivery_taxa_km_snapshot)}</td><td className="px-3 py-2">{addressLabel(row.endereco_atendimento_snapshot)}</td></tr>)}</tbody></table>{!rows.length && <p className="p-4 text-sm">Nenhum ROL encontrado para os filtros selecionados.</p>}</div></>}
   </div>;
 }

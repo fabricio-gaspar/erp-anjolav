@@ -2,31 +2,31 @@
   width: 100%;
   max-width: none;
   min-height: calc(100dvh - 78px);
-  gap: 10px;
-  padding: 10px;
-  color: #10233a;
-  background: linear-gradient(180deg, #edf4f9 0%, #e7eff5 100%);
+  gap: 8px;
+  padding: 8px;
+  color: hsl(var(--foreground));
+  background: linear-gradient(180deg, hsl(var(--muted)) 0%, hsl(var(--muted)) 100%);
 }
 
 .pdv-client-registration__heading {
   display: grid;
   grid-template-columns: auto 1px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 15px;
-  margin: -10px -10px 0;
-  border-top: 1px solid rgba(255, 255, 255, .12);
-  border-bottom: 1px solid rgba(8, 35, 60, .45);
-  padding: 10px 20px;
-  color: #f8fbff;
-  background: #082c4b;
+  gap: 16px;
+  margin: -8px -8px 0;
+  border-top: 1px solid rgb(var(--white-rgb) / .12);
+  border-bottom: 1px solid rgb(var(--shadow-rgb) / .45);
+  padding: 8px 20px;
+  color: var(--on-navy);
+  background: var(--navy-deep);
 }
 
 .pdv-client-registration__heading > button,
 .pdv-client-registration__heading div > button {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  color: #d9ecfb;
+  gap: 8px;
+  color: var(--on-navy-muted);
   font-size: 13px;
   font-weight: 750;
 }
@@ -34,34 +34,33 @@
 .pdv-client-registration__heading > span {
   width: 1px;
   height: 32px;
-  background: rgba(255, 255, 255, .3);
+  background: rgb(var(--white-rgb) / .3);
 }
 
 .pdv-client-registration__heading > div {
   display: flex;
   min-width: 0;
   align-items: baseline;
-  gap: 22px;
+  gap: 20px;
 }
 
 .pdv-client-registration__heading h1 {
   margin: 0;
-  color: #fff;
+  color: var(--on-navy);
   font-size: clamp(20px, 2vw, 27px);
   font-weight: 950;
   letter-spacing: -.035em;
 }
 
 .pdv-client-registration__heading div > button {
-  color: #c8dced;
+  color: var(--on-navy-muted);
   font-weight: 500;
 }
 
 .pdv-client-registration__heading small {
-  color: #c7dced;
+  color: var(--on-navy-muted);
   font-size: 10px;
   font-weight: 800;
-  letter-spacing: .08em;
 }
 
 .pdv-client-registration > .surface-panel,
@@ -71,9 +70,9 @@
 
 .pdv-client-registration .surface-panel,
 .pdv-client-registration .content-panel {
-  border-color: #b7c9d9;
+  border-color: hsl(var(--border));
   border-radius: 7px;
-  box-shadow: 0 1px 4px rgba(8, 38, 63, .06);
+  box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / .06);
 }
 
 .pdv-client-registration__heading + .pdv-client-form-heading {
@@ -83,37 +82,37 @@
 .pdv-client-form-heading {
   display: flex;
   align-items: baseline;
-  gap: 14px;
-  padding: 2px 7px 0;
+  gap: 12px;
+  padding: 2px 8px 0;
 }
 
 .pdv-client-form-heading h2 {
   margin: 0;
-  color: #10233a;
+  color: hsl(var(--foreground));
   font-size: 22px;
   font-weight: 900;
   letter-spacing: -.03em;
 }
 
 .pdv-client-form-heading span {
-  color: #62748a;
+  color: hsl(var(--muted-foreground));
   font-size: 12px;
 }
 
 .pdv-client-list-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 282px;
-  gap: 14px;
+  gap: 12px;
   align-items: stretch;
 }
 
 .pdv-client-list-layout > .content-panel {
   min-width: 0;
-  padding: 13px;
+  padding: 12px;
 }
 
 .pdv-client-list-layout > .content-panel > div:first-child {
-  gap: 10px;
+  gap: 8px;
 }
 
 .pdv-client-list-layout > .content-panel > div:first-child > div:last-child {
@@ -122,16 +121,16 @@
 
 .pdv-client-summary-card {
   min-width: 0;
-  border: 1px solid #b7c9d9;
+  border: 1px solid hsl(var(--border));
   border-radius: 7px;
-  padding: 15px;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(8, 38, 63, .06);
+  padding: 16px;
+  background: hsl(var(--card));
+  box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / .06);
 }
 
 .pdv-client-summary-card h2 {
-  margin: 0 0 17px;
-  color: #10233a;
+  margin: 0 0 16px;
+  color: hsl(var(--foreground));
   font-size: 18px;
   font-weight: 900;
   letter-spacing: -.025em;
@@ -140,29 +139,29 @@
 .pdv-client-summary-identity {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
-  gap: 13px;
+  gap: 12px;
   align-items: start;
-  padding: 0 0 14px;
-  border-bottom: 1px solid #cfdae4;
+  padding: 0 0 12px;
+  border-bottom: 1px solid hsl(var(--border));
 }
 
 .pdv-client-summary-identity > svg {
-  color: #10233a;
+  color: hsl(var(--foreground));
   stroke-width: 1.6;
 }
 
 .pdv-client-summary-identity h3 {
   margin: 0;
   overflow-wrap: anywhere;
-  color: #10233a;
+  color: hsl(var(--foreground));
   font-size: 16px;
   font-weight: 900;
   line-height: 1.2;
 }
 
 .pdv-client-summary-identity p {
-  margin: 5px 0 7px;
-  color: #10233a;
+  margin: 4px 0 8px;
+  color: hsl(var(--foreground));
   font-size: 13px;
 }
 
@@ -172,7 +171,7 @@
   min-height: 24px;
   border: 1px solid var(--pdv-blue);
   border-radius: 6px;
-  padding: 1px 9px;
+  padding: 1px 8px;
   color: var(--pdv-blue);
   background: var(--pdv-blue-soft);
   font-size: 12px;
@@ -181,15 +180,15 @@
 
 .pdv-client-summary-section {
   display: grid;
-  gap: 6px;
-  padding: 13px 0;
-  border-bottom: 1px solid #cfdae4;
-  color: #192b40;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid hsl(var(--border));
+  color: hsl(var(--foreground));
   font-size: 13px;
 }
 
 .pdv-client-summary-section strong {
-  color: #10233a;
+  color: hsl(var(--foreground));
   font-size: 13px;
   font-weight: 900;
 }
@@ -197,40 +196,40 @@
 .pdv-client-summary-section span {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .pdv-client-summary-section span svg {
   flex: 0 0 auto;
-  color: #10233a;
+  color: hsl(var(--foreground));
 }
 
 .pdv-client-status {
   width: fit-content;
   border: 1px solid;
   border-radius: 6px;
-  padding: 3px 9px;
+  padding: 4px 8px;
   font-weight: 900;
 }
 
 .pdv-client-status.is-active {
-  border-color: #2ca66e;
-  color: #087747;
-  background: #effbf4;
+  border-color: hsl(var(--success));
+  color: var(--positive-ink);
+  background: hsl(var(--success-light));
 }
 
 .pdv-client-status.is-inactive {
-  border-color: #b7c2cc;
-  color: #59697a;
-  background: #f2f5f7;
+  border-color: hsl(var(--border));
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
 }
 
 .pdv-client-summary-actions {
   display: grid;
-  gap: 9px;
-  padding-top: 14px;
+  gap: 8px;
+  padding-top: 12px;
 }
 
 .pdv-client-summary-actions button {
@@ -246,11 +245,11 @@
   place-items: center;
   align-content: center;
   gap: 12px;
-  color: #7a8b9b;
+  color: hsl(var(--muted-foreground));
   text-align: center;
 }
 
-.pdv-client-summary-empty svg { color: #a1b0bd; }
+.pdv-client-summary-empty svg { color: hsl(var(--input)); }
 
 .pdv-client-table { min-width: 760px; }
 
@@ -262,7 +261,7 @@
 .pdv-client-table-row--selected:hover { background: hsl(var(--primary) / .16) !important; }
 
 .pdv-client-code {
-  color: #10233a;
+  color: hsl(var(--foreground));
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -270,84 +269,84 @@
 .pdv-client-contact-cell {
   display: grid;
   gap: 4px;
-  color: #24394e;
+  color: hsl(var(--foreground));
   font-size: 12px;
 }
 
 .pdv-client-contact-cell span {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   white-space: nowrap;
 }
 
-.pdv-client-contact-cell svg { color: #10233a; }
+.pdv-client-contact-cell svg { color: hsl(var(--foreground)); }
 
 .pdv-client-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
   padding: 0;
 }
 
 .pdv-client-form .surface-panel,
 .pdv-client-form details.surface-panel,
 .pdv-client-form > footer.surface-panel {
-  border-color: #b7c9d9;
+  border-color: hsl(var(--border));
   border-radius: 7px;
   box-shadow: none;
-  background: #fff;
+  background: hsl(var(--card));
 }
 
 .pdv-client-form__identity > div:first-child,
 .pdv-client-form__contact > div:first-child,
 .pdv-client-form__details > summary {
-  background: linear-gradient(90deg, #eef3f8, #fafcfe);
+  background: linear-gradient(90deg, hsl(var(--muted)), hsl(var(--card)));
 }
 
 .pdv-client-form__workspace,
 .pdv-client-form__primary {
   display: grid;
   min-width: 0;
-  gap: 10px;
+  gap: 8px;
 }
 
 .pdv-client-form label,
 .pdv-client-form legend,
 .pdv-client-form h2,
 .pdv-client-form h3 {
-  color: #10233a;
+  color: hsl(var(--foreground));
 }
 
 .pdv-client-form input,
 .pdv-client-form textarea,
 .pdv-client-form [role="combobox"] {
   min-height: 39px;
-  border-color: #aebdca;
+  border-color: hsl(var(--input));
   border-radius: 5px;
-  background: #fff;
-  color: #10233a;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
 }
 
 .pdv-client-form input::placeholder,
-.pdv-client-form textarea::placeholder { color: #7b8999; }
+.pdv-client-form textarea::placeholder { color: hsl(var(--muted-foreground)); }
 
 .pdv-client-form > footer.surface-panel {
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 
 .pdv-client-form > footer.surface-panel button[type="submit"] {
   order: 2;
   border-color: var(--pdv-blue);
   background: var(--pdv-blue);
-  color: #fff;
+  color: var(--on-navy);
 }
 
 .pdv-client-form > footer.surface-panel button[type="button"] {
   order: 1;
   border-color: var(--pdv-blue);
   color: var(--pdv-blue);
-  background: #fff;
+  background: hsl(var(--card));
 }
 
 .pdv-client-registration .page-tabs-list {
@@ -357,17 +356,17 @@
   grid-template-columns: repeat(8, minmax(110px, 1fr));
   gap: 0;
   overflow: hidden;
-  border: 1px solid #b7c9d9;
+  border: 1px solid hsl(var(--border));
   border-radius: 7px;
   padding: 0;
-  background: #fff;
+  background: hsl(var(--card));
 }
 
 .pdv-client-registration .page-tab-trigger {
   min-height: 42px;
-  border-right: 1px solid #d7e1e9;
+  border-right: 1px solid hsl(var(--border));
   border-radius: 0;
-  color: #536a80;
+  color: hsl(var(--muted-foreground));
   font-size: 12px;
   font-weight: 800;
 }
@@ -379,13 +378,13 @@
   box-shadow: inset 0 -3px 0 var(--pdv-blue);
 }
 
-.pdv-client-registration .page-tab-trigger:disabled {
-  color: #9aabba;
-  background: #f5f8fa;
+.pdv-client-registration .page-tab-trigger:disabled { cursor: not-allowed; opacity: 1;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
 }
 
 .pdv-client-registration [role="tabpanel"] {
-  margin-top: 10px;
+  margin-top: 8px;
   padding-inline: 0;
 }
 
@@ -396,9 +395,9 @@
 
 /* Todas as etapas do cadastro usam a mesma superfície compacta do PDV. */
 .pdv-client-registration .pdv-client-tab-panel {
-  margin-top: 10px;
+  margin-top: 8px;
   padding-inline: 0;
-  color: #10233a;
+  color: hsl(var(--foreground));
 }
 
 .pdv-client-registration .pdv-client-tab-panel > .pdv-client-profile,
@@ -408,17 +407,17 @@
 .pdv-client-registration .pdv-client-tab-panel > .pdv-client-contract,
 .pdv-client-registration .pdv-client-tab-panel > .pdv-client-pricing {
   margin-top: 0;
-  gap: 10px;
+  gap: 8px;
 }
 
 .pdv-client-registration .pdv-client-tab-panel .rounded-lg.border,
 .pdv-client-registration .pdv-client-tab-panel .rounded-xl.border {
-  border-color: #b7c9d9;
+  border-color: hsl(var(--border));
 }
 
 .pdv-client-registration .pdv-client-tab-panel .rounded-lg.border {
   border-radius: 7px;
-  box-shadow: 0 1px 4px rgba(8, 38, 63, .05);
+  box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / .05);
 }
 
 .pdv-client-registration .pdv-client-tab-panel .rounded-xl.border {
@@ -426,12 +425,12 @@
 }
 
 .pdv-client-registration .pdv-client-tab-panel [class*="bg-primary\/5"] {
-  border-color: #b7d9ef;
-  background: #eef8ff;
+  border-color: hsl(var(--info) / .35);
+  background: hsl(var(--accent));
 }
 
 .pdv-client-registration .pdv-client-tab-panel > .pdv-client-address-book > .grid {
-  gap: 10px;
+  gap: 8px;
 }
 
 .pdv-client-registration .pdv-client-tab-panel > .pdv-client-payment fieldset,
@@ -441,11 +440,11 @@
 
 .pdv-client-registration .pdv-client-tab-panel .card-header,
 .pdv-client-registration .pdv-client-tab-panel [data-slot="card-header"] {
-  padding: 12px 14px 9px;
+  padding: 12px 12px 8px;
 }
 
 .pdv-client-registration .pdv-client-tab-panel [data-slot="card-content"] {
-  padding: 0 14px 14px;
+  padding: 0 12px 12px;
 }
 
 .pdv-client-registration .pdv-client-tab-panel input,
@@ -466,7 +465,7 @@
   .pdv-client-registration .pdv-client-tab-panel > .pdv-client-settings,
   .pdv-client-registration .pdv-client-tab-panel > .pdv-client-pricing,
   .pdv-client-registration .pdv-client-tab-panel > .pdv-client-contract {
-    gap: 10px;
+    gap: 8px;
   }
 
   .pdv-client-registration .pdv-client-tab-panel > .pdv-client-payment .grid,
@@ -479,19 +478,19 @@
 .pdv-client-registration button,
 .pdv-client-registration textarea,
 .pdv-client-registration [role="combobox"] {
-  border-color: #aebfd0;
+  border-color: hsl(var(--input));
 }
 
 .pdv-client-registration input:focus,
 .pdv-client-registration textarea:focus,
 .pdv-client-registration [role="combobox"]:focus {
-  border-color: var(--pdv-blue);
-  box-shadow: 0 0 0 2px hsl(var(--primary) / .18);
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
 }
 
 .pdv-client-registration form > .surface-panel > [class*="border-b"],
 .pdv-client-registration [role="tabpanel"] .surface-panel > [class*="border-b"] {
-  background: linear-gradient(90deg, #edf2f7, #f8fafc);
+  background: linear-gradient(90deg, hsl(var(--muted)), hsl(var(--card)));
 }
 
 .pdv-client-registration form > div:last-child button[type="submit"] {
@@ -510,7 +509,7 @@
 
   .pdv-client-registration .pdv-client-form__workspace {
     grid-template-columns: minmax(0, 2.15fr) minmax(350px, .9fr);
-    gap: 10px;
+    gap: 8px;
     align-items: start;
   }
 
@@ -530,7 +529,7 @@
 
   .pdv-client-registration .pdv-client-form__identity > div:first-child,
   .pdv-client-registration .pdv-client-form__contact > div:first-child {
-    padding: 9px 12px !important;
+    padding: 8px 12px !important;
   }
 
   .pdv-client-registration .pdv-client-form__identity [class~="h-10"][class~="w-10"],
@@ -555,11 +554,11 @@
 
   .pdv-client-registration .pdv-client-form__identity > div:last-child,
   .pdv-client-registration .pdv-client-form__contact > div:last-child {
-    padding: 10px 12px !important;
+    padding: 8px 12px !important;
   }
 
   .pdv-client-registration .pdv-client-form__identity > div:last-child > :not([hidden]) ~ :not([hidden]) {
-    margin-top: 10px;
+    margin-top: 8px;
   }
 
   .pdv-client-registration .pdv-client-form__identity > div:last-child > .grid:first-child {
@@ -597,7 +596,7 @@
     padding: 0 4px !important;
     background: transparent !important;
     box-shadow: none !important;
-    color: #10233a !important;
+    color: hsl(var(--foreground)) !important;
     font-size: 13px;
     font-weight: 750;
   }
@@ -611,19 +610,19 @@
     width: 16px;
     height: 16px;
     flex: 0 0 auto;
-    border: 1.5px solid #63778a;
+    border: 1.5px solid hsl(var(--muted-foreground));
     border-radius: 999px;
-    background: #fff;
+    background: hsl(var(--card));
   }
 
   .pdv-client-registration .pdv-client-form__identity fieldset:first-child button[aria-pressed="true"]::before {
     border-color: var(--pdv-blue);
     background: var(--pdv-blue);
-    box-shadow: inset 0 0 0 4px #fff;
+    box-shadow: inset 0 0 0 4px hsl(var(--card));
   }
 
   .pdv-client-registration .pdv-client-identification-grid {
-    gap: 10px;
+    gap: 8px;
     align-items: start;
   }
 
@@ -645,7 +644,7 @@
 
   .pdv-client-registration .pdv-client-form__contact > div:last-child {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
+    gap: 8px;
   }
 
   .pdv-client-registration .pdv-client-form--cpf .pdv-client-form__contact > div:last-child {
@@ -701,23 +700,23 @@
   }
 
   .pdv-client-registration .pdv-client-form__details > div {
-    gap: 10px;
-    padding: 10px 12px !important;
+    gap: 8px;
+    padding: 8px 12px !important;
   }
 
   .pdv-client-registration .pdv-client-form__details > div > :not([hidden]) ~ :not([hidden]) {
-    margin-top: 10px;
+    margin-top: 8px;
   }
 
   .pdv-client-registration .pdv-client-form__details fieldset > div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: 4px;
   }
 
   .pdv-client-registration .pdv-client-form__details fieldset button {
     min-height: 34px;
     height: 34px;
-    padding: 4px 7px;
+    padding: 4px 8px;
     font-size: 10px;
   }
 
@@ -733,7 +732,7 @@
 
   .pdv-client-registration .pdv-client-form__footer {
     min-height: 54px;
-    padding: 7px 10px !important;
+    padding: 8px 8px !important;
   }
 
   .pdv-client-registration .pdv-client-form__footer button {
@@ -753,8 +752,8 @@
 }
 
 @media (max-width: 640px) {
-  .pdv-client-registration { padding: 7px; }
-  .pdv-client-registration__heading { margin: -7px -7px 0; padding: 9px 12px; }
+  .pdv-client-registration { padding: 8px; }
+  .pdv-client-registration__heading { margin: -8px -8px 0; padding: 8px 12px; }
   .pdv-client-registration__heading > span { display: none; }
   .pdv-client-registration__heading h1 { font-size: 18px; }
   .pdv-client-form-heading { display: block; padding-inline: 2px; }
@@ -820,7 +819,7 @@
   background: hsl(var(--accent));
   box-shadow: inset 0 -3px 0 hsl(var(--primary));
 }
-.pdv-app-shell .pdv-client-registration .page-tab-trigger:disabled { color: hsl(var(--muted-foreground)); background: hsl(var(--muted)); }
+.pdv-app-shell .pdv-client-registration .page-tab-trigger:disabled { cursor: not-allowed; opacity: 1; color: hsl(var(--muted-foreground)); background: hsl(var(--muted)); }
 .pdv-app-shell .pdv-client-registration .pdv-client-tab-panel [class*="bg-primary\/5"] {
   border-color: hsl(var(--primary) / .25);
   background: hsl(var(--accent));

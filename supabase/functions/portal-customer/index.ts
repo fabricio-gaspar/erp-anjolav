@@ -120,7 +120,7 @@ Deno.serve(async (req) => {
         horario_retirada,
         horario_entrega,
         tipo_relatorio,
-        cliente:clientes(id, razao_social, nome_fantasia, classificacao, ativo)
+        cliente:clientes!tenant_fk_3c2f6fad3312dfcf16ef(id, razao_social, nome_fantasia, classificacao, ativo)
       `)
       .eq("codigo_acesso", code)
       .limit(1)
@@ -211,13 +211,13 @@ Deno.serve(async (req) => {
               data_entrega,
               created_at,
               updated_at,
-              historico:historico_producao(id, etapa_anterior, etapa_nova, created_at),
-              itens:itens_ordem_servico(
+              historico:historico_producao!tenant_fk_394c106d1ce47ea9288c(id, etapa_anterior, etapa_nova, created_at),
+              itens:itens_ordem_servico!tenant_fk_f8f4dd073af7bcbca3f5(
                 id,
                 quantidade,
                 preco_unitario,
                 subtotal,
-                produto:produtos(nome)
+                produto:produtos!tenant_fk_6d244e33cca3a4644279(nome)
               )
             `)
             .eq("tenant_id", context.config.tenant_id)
@@ -270,7 +270,7 @@ Deno.serve(async (req) => {
             .eq("cliente_id", context.cliente.id),
           supabase
             .from("ordens_servico")
-            .select("id, status, itens:itens_ordem_servico(quantidade)")
+            .select("id, status, itens:itens_ordem_servico!tenant_fk_f8f4dd073af7bcbca3f5(quantidade)")
             .eq("tenant_id", context.config.tenant_id)
             .eq("cliente_id", context.cliente.id)
             .gte("data_retirada", inicioMes)
@@ -426,7 +426,7 @@ Deno.serve(async (req) => {
           data_lancamento,
           data_entrega,
           valor_total,
-          itens:itens_lancamento(id, produto_nome, quantidade, preco_unitario, subtotal, unidade)
+          itens:itens_lancamento!tenant_fk_0bb55961405d3a04213d(id, produto_nome, quantidade, preco_unitario, subtotal, unidade)
         `)
         .eq("tenant_id", context.config.tenant_id)
         .eq("cliente_id", context.cliente.id)

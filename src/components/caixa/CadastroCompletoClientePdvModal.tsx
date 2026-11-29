@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, FileText, MapPin, Pencil, Search, UserRound, UserPlus } from "lucide-react";
 
 import { ClienteCondicoes } from "@/components/clientes/ClienteCondicoes";
@@ -7,7 +7,7 @@ import { ClienteEndereco } from "@/components/clientes/ClienteEndereco";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { Cliente } from "@/hooks/useClientes";
+import { useBuscaClientesPdv } from "@/hooks/useBuscaClientesPdv";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import type { BrasilApiCnpjResponse } from "@/services/apiServices";
 
@@ -17,11 +17,7 @@ interface CadastroCompletoClientePdvModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelectClient: (clientId: string) => void;
-  clientes: Cliente[];
   initialSearch: string;
-  isLoadingClientes: boolean;
-  hasClientesError: boolean;
-  onRetryClientes: () => void;
   canCreateClient: boolean;
   canEditClient: boolean;
 }
@@ -32,20 +28,11 @@ const steps: Array<{ id: ClientFormStep; label: string; icon: typeof UserRound }
   { id: "condicoes", label: "Condições comerciais", icon: FileText },
 ];
 
-const normalizeSearch = (value: string | null | undefined) =>
-  (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("pt-BR");
-
-const digitsOnly = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "");
-
 export function CadastroCompletoClientePdvModal({
   open,
   onOpenChange,
   onSelectClient,
-  clientes,
   initialSearch,
-  isLoadingClientes,
-  hasClientesError,
-  onRetryClientes,
   canCreateClient,
   canEditClient,
 }: CadastroCompletoClientePdvModalProps) {
@@ -73,33 +60,8 @@ export function CadastroCompletoClientePdvModal({
   };
 
   const stepIndex = steps.findIndex((item) => item.id === step);
-  const matchingClients = useMemo(() => {
-    const query = normalizeSearch(search);
-    if (!query) return [];
-    const queryDigits = digitsOnly(query);
-
-    return clientes
-      .filter((client) => client.ativo)
-      .map((client) => {
-        const name = client.nome_fantasia || client.razao_social;
-        const normalizedName = normalizeSearch(name);
-        const textMatches = [normalizedName, normalizeSearch(client.email)].some((value) =>
-          value.startsWith(query) || value.split(/\s+/).some((word) => word.startsWith(query)),
-        );
-        const identityMatches = queryDigits.length > 0 && [client.cpf_cnpj, client.telefone, client.telefone2]
-          .some((value) => digitsOnly(value).startsWith(queryDigits));
-        if (!textMatches && !identityMatches) return null;
-
-        const exactMatch = [normalizedName, normalizeSearch(client.email)].includes(query)
-          || (queryDigits.length > 0 && [client.cpf_cnpj, client.telefone, client.telefone2]
-            .some((value) => digitsOnly(value) === queryDigits));
-        const rank = exactMatch ? 0 : normalizedName.startsWith(query) ? 1 : 2;
-        return { client, name, rank };
-      })
-      .filter((result): result is { client: Cliente; name: string; rank: number } => result !== null)
-      .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, "pt-BR"))
-      .slice(0, 8);
-  }, [clientes, search]);
+  const lookup = useBuscaClientesPdv(search, open && step === "localizar");
+  const matchingClients = lookup.clientes.slice(0, 8).map(client => ({ client, name: client.nome_fantasia || client.razao_social }));
 
   const startNewClient = () => {
     setClientId(null);
@@ -176,12 +138,12 @@ export function CadastroCompletoClientePdvModal({
                 </Button>}
               </div>
 
-              {hasClientesError ? (
+              {lookup.isError ? (
                 <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm" role="alert">
                   <p className="font-medium text-foreground">Não foi possível carregar os clientes.</p>
-                  <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetryClientes}>Tentar novamente</Button>
+                  <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void lookup.refetch()}>Tentar novamente</Button>
                 </div>
-              ) : isLoadingClientes ? (
+              ) : lookup.isLoading ? (
                 <p className="rounded-lg border p-4 text-center text-sm text-muted-foreground" role="status">Carregando clientes desta operação...</p>
               ) : !search.trim() ? (
                 <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">Digite para localizar um cliente existente ou cadastre um novo cliente pelo botão ao lado da busca.</p>

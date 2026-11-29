@@ -142,15 +142,15 @@ export function useConferenciaProducao(periodo?: { inicio: Date; fim: Date }, st
           observacoes,
           data_retirada,
           data_previsao_entrega,
-          cliente:clientes(id, razao_social, telefone, cpf_cnpj, classificacao, tabela_preco_tipo),
-          historico_producao(id, etapa_nova, etapa_anterior, created_at, dados_formulario, observacoes),
-          itens_ordem_servico(
+          cliente:clientes!tenant_fk_2588cd1c364cf512a021(id, razao_social, telefone, cpf_cnpj, classificacao, tabela_preco_tipo),
+          historico_producao!tenant_fk_394c106d1ce47ea9288c(id, etapa_nova, etapa_anterior, created_at, dados_formulario, observacoes),
+          itens_ordem_servico!tenant_fk_f8f4dd073af7bcbca3f5(
             id,
             produto_id,
             quantidade,
             preco_unitario,
             subtotal,
-            produto:produtos(nome, unidade, peso_medio_kg)
+            produto:produtos!tenant_fk_6d244e33cca3a4644279(nome, unidade, peso_medio_kg)
           )
         `)
         .neq("status", "retirada")

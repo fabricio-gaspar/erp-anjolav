@@ -92,7 +92,7 @@ export function RefaturarFaturaModal({
     && preview.data?.elegivel === true
     && motivo.trim().length >= 5
     && !adjustmentSummary.hasError
-    && replacementTotal >= 0;
+    && replacementTotal > 0;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -111,6 +111,7 @@ export function RefaturarFaturaModal({
     try {
       await refaturarFatura.mutateAsync({
         id: fatura.id,
+        revisao: preview.data.revisao,
         motivo: motivo.trim(),
         ajustes: requestedAdjustments,
         idempotencyKey: idempotencyKey.current,
@@ -264,7 +265,7 @@ export function RefaturarFaturaModal({
                 className="text-base sm:text-sm"
                 required
               />
-              <p className="text-xs text-muted-foreground">Mínimo de 5 caracteres. O motivo, o operador e os valores ficam no histórico de auditoria.</p>
+              <p className="text-xs text-muted-foreground">De 5 a 500 caracteres. O motivo, o operador e os valores ficam no histórico de auditoria.</p>
             </div>
 
             <DialogFooter className="gap-2 sm:gap-0">

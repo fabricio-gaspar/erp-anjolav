@@ -117,7 +117,7 @@ export function RotasDoDiaDrawer({
                     <button
                       key={rota.id}
                       onClick={() => onGerenciarRota(rota)}
-                      className="w-full p-4 rounded-lg border bg-card hover:border-primary/50 hover:shadow-sm transition-all text-left"
+                      className="w-full p-4 rounded-lg border bg-card hover:border-primary/50 hover:shadow-sm transition-colors text-left"
                     >
                       {/* Header */}
                       <div className="flex items-center justify-between mb-3">

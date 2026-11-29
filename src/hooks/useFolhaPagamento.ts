@@ -145,7 +145,7 @@ export function useFolhaPagamento(competencia: string, funcionarioIds?: string[]
       if (!activeTenant) return [];
       let query = supabase
         .from("folha_pagamento")
-        .select("*, funcionario:funcionarios(id, nome, cargo, empregador_cnpj, empregador_nome)")
+        .select("*, funcionario:funcionarios!tenant_fk_5fd2795ee613cb861a0b(id, nome, cargo, empregador_cnpj, empregador_nome)")
         .eq("tenant_id", activeTenant.id)
         .eq("competencia", competencia)
         .order("created_at", { ascending: true });
@@ -305,7 +305,7 @@ export function useFolhaMesPorIntervalo(inicio: Date, fim: Date) {
       if (!activeTenant) return [];
       const { data, error } = await supabase
         .from("folha_pagamento")
-        .select("*, funcionario:funcionarios(id, nome, cargo, empregador_cnpj, empregador_nome)")
+        .select("*, funcionario:funcionarios!tenant_fk_5fd2795ee613cb861a0b(id, nome, cargo, empregador_cnpj, empregador_nome)")
         .eq("tenant_id", activeTenant.id)
         .gte("competencia", compInicio)
         .lte("competencia", compFim);

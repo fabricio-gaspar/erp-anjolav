@@ -25,7 +25,7 @@ export interface DataOverview {
   lastUpdated: Date;
 }
 
-const entityDefinitions = [
+export const entityDefinitions = [
   { key: "clientes", name: "Clientes", table: "clientes", description: "Cadastro de clientes", category: "cadastros" as const },
   { key: "enderecos_clientes", name: "Endereços de Clientes", table: "enderecos_clientes", description: "Endereços vinculados aos clientes", category: "cadastros" as const },
   { key: "configuracoes_cliente", name: "Config. Cliente", table: "configuracoes_cliente", description: "Configurações por cliente", category: "cadastros" as const },
@@ -84,6 +84,7 @@ interface ExportContract {
 }
 
 export interface PartialExportManifest extends ExportContract {
+  tenantId?: string;
   exportedAt: string;
   recordCounts: Record<string, number>;
 }
@@ -113,24 +114,34 @@ async function dataAdminRequest<T>(body: Record<string, unknown>): Promise<T> {
     "data-administration",
     { body },
   );
-  if (error || data?.data === undefined) {
-    throw new Error(data?.error || "Não foi possível concluir a operação administrativa");
+  if (error) {
+    const response = error.context;
+    if (response instanceof Response) {
+      const detail = await response.json().catch(() => null);
+      if (typeof detail?.error === "string") throw new Error(detail.error);
+    }
+    throw new Error("O serviço de dados não respondeu. Confira a conexão e tente novamente.");
   }
+  if (data?.data === undefined) throw new Error(data?.error || "Resposta administrativa incompleta.");
   return data.data;
 }
 
-export function useDataManagement() {
+export function useDataManagement(tenantId: string, userId: string) {
   return useQuery({
-    queryKey: ["data-management-stats"],
+    queryKey: ["data-management-stats", tenantId, userId],
+    enabled: Boolean(tenantId && userId),
     queryFn: async (): Promise<DataOverview> => {
       const result = await dataAdminRequest<{
         counts: Record<string, number>;
         destructiveEnabled: boolean;
         canDeleteTestData: boolean;
-      }>({ operation: "stats" });
+      }>({ operation: "stats", expectedTenantId: tenantId });
+      if (entityDefinitions.some(({ table }) => !Number.isSafeInteger(result.counts[table]) || result.counts[table] < 0)) {
+        throw new Error("Inventário incompleto. Atualize a consulta.");
+      }
       const entities = entityDefinitions.map((definition) => ({
         ...definition,
-        count: result.counts[definition.table] ?? 0,
+        count: result.counts[definition.table],
       }));
       const categories = {
         cadastros: entities.filter((entity) => entity.category === "cadastros").reduce((sum, entity) => sum + entity.count, 0),
@@ -148,7 +159,7 @@ export function useDataManagement() {
         lastUpdated: new Date(),
       };
     },
-    refetchInterval: 30_000,
+    staleTime: 30_000,
   });
 }
 
@@ -156,6 +167,7 @@ export async function exportEntityData(
   table: string,
   pageSize = EXPORT_PAGE_SIZE,
   maxRows = EXPORT_MAX_ROWS_PER_TABLE,
+  expectedTenantId?: string,
 ): Promise<Array<Record<string, unknown>>> {
   if (!knownTables.has(table)) throw new Error("Tabela não autorizada para exportação");
 
@@ -163,7 +175,7 @@ export async function exportEntityData(
   let expectedCount: number | null = null;
   for (let offset = 0; ; offset += pageSize) {
     const page = await dataAdminRequest<{ rows: Array<Record<string, unknown>>; count: number }>({
-      operation: "export-page",
+      operation: "export-page", expectedTenantId,
       table,
       offset,
     });
@@ -181,8 +193,8 @@ export async function exportEntityData(
   }
 }
 
-export async function exportAllData(): Promise<PartialDataExport> {
-  const contract = await dataAdminRequest<ExportContract>({ operation: "export-manifest" });
+export async function exportAllData(expectedTenantId?: string, selection?: readonly string[]): Promise<PartialDataExport> {
+  const contract = await dataAdminRequest<ExportContract>({ operation: "export-manifest", expectedTenantId });
   const expectedTables = [...knownTables].sort();
   if (
     contract.formatVersion !== 1 || contract.scope !== "tenant-operational-partial" ||
@@ -195,12 +207,14 @@ export async function exportAllData(): Promise<PartialDataExport> {
   }
   const result: Record<string, Array<Record<string, unknown>>> = {};
   const recordCounts: Record<string, number> = {};
-  for (const table of contract.tables) {
-    result[table] = await exportEntityData(table, contract.pageSize, contract.maxRowsPerTable);
+  const tables = selection ? [...new Set(selection)] : contract.tables;
+  if (!tables.length || tables.some(table => !knownTables.has(table))) throw new Error("Seleção inválida para exportação");
+  for (const table of tables) {
+    result[table] = await exportEntityData(table, contract.pageSize, contract.maxRowsPerTable, expectedTenantId);
     recordCounts[table] = result[table].length;
   }
   return {
-    __manifest: { ...contract, exportedAt: new Date().toISOString(), recordCounts },
+    __manifest: { ...contract, tables, tenantId: expectedTenantId, exportedAt: new Date().toISOString(), recordCounts },
     ...result,
   };
 }
@@ -238,6 +252,7 @@ export async function deleteAllData(): Promise<{ deleted: number; errors: string
 
 export async function importAllData(
   backupData: Record<string, unknown>,
+  expectedTenantId?: string,
 ): Promise<{ imported: number; skipped: number; errors: string[] }> {
   let imported = 0;
   let skipped = 0;
@@ -261,7 +276,7 @@ export async function importAllData(
       const batch = records.slice(offset, offset + 250);
       try {
         const result = await dataAdminRequest<{ imported: number }>({
-          operation: "import-page",
+          operation: "import-page", expectedTenantId,
           table,
           records: batch,
         });

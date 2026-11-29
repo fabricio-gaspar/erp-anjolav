@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { addDays, endOfMonth, format, parseISO, startOfMonth } from "date-fns";
 import { AlertCircle, ChevronLeft, ChevronRight, CircleDollarSign, FileDown, FileText, Loader2, Receipt } from "lucide-react";
@@ -16,23 +16,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { escapeHtml, openExternalHttpsUrl, openPrintDocument, printDocumentWhenReady, safeHttpsUrl } from "@/lib/safePrint";
+import { billingReportCells, billingReportLabel, billingReportTable, billingReportTableHtml, type BillingReportItem } from "@/lib/billingReport";
 import { csvSafeCell } from "@/lib/faturamentoUtils";
 import { NfseEmissionPanel } from "@/components/faturamento/NfseEmissionPanel";
 import { RegistrarRecebimentoFaturaModal } from "@/components/faturamento/RegistrarRecebimentoFaturaModal";
 import { nfseStatusLabel, type FiscalOperation } from "@/lib/nfsePolicy";
 import { clientClassificationLabel } from "@/lib/operations";
 import { useConfiguracoesGerais } from "@/hooks/useConfiguracoesGerais";
-
-interface SnapshotItem {
-  id: string;
-  numero_rol?: string;
-  data_rol?: string;
-  produto: string;
-  quantidade: number;
-  unidade: string;
-  valor_unitario: number;
-  valor_total: number;
-}
 
 interface Invoice {
   id: string;
@@ -105,39 +95,15 @@ function paymentLabel(invoice: Invoice): string {
   }
 }
 
-function itemsFromSnapshot(value: unknown): SnapshotItem[] {
+function itemsFromSnapshot(value: unknown): BillingReportItem[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(item => item && typeof item === "object" && typeof item.produto === "string") as SnapshotItem[];
-}
-
-function itemsForReport(invoice: Invoice): SnapshotItem[] {
-  const detailed = itemsFromSnapshot(invoice.itens_snapshot);
-  return invoice.tipo_relatorio === "mapa"
-    ? [...detailed.reduce((grouped, item) => {
-        const key = JSON.stringify([item.produto, item.unidade, item.valor_unitario]);
-        const existing = grouped.get(key);
-        if (existing) {
-          existing.quantidade += Number(item.quantidade);
-          existing.valor_total += Number(item.valor_total);
-        } else {
-          grouped.set(key, { ...item, numero_rol: "—", data_rol: undefined,
-            quantidade: Number(item.quantidade), valor_total: Number(item.valor_total) });
-        }
-        return grouped;
-      }, new Map<string, SnapshotItem>()).values()]
-    : detailed;
+  return value.filter(item => item && typeof item === "object" && typeof item.produto === "string") as BillingReportItem[];
 }
 
 function downloadInvoiceCsv(invoice: Invoice) {
-  const rows = [
-    ["ROL", "Data do ROL", "Peça ou serviço", "Quantidade", "Unidade", "Valor unitário", "Subtotal"],
-    ...itemsForReport(invoice).map(item => [
-      item.numero_rol || "—", item.data_rol ? dateLabel(item.data_rol) : "—",
-      item.produto, item.quantidade, item.unidade,
-      Number(item.valor_unitario).toFixed(2), Number(item.valor_total).toFixed(2),
-    ]),
-  ];
-  const csv = rows.map(row => row.map(csvSafeCell).join(";")).join("\r\n");
+  const table = billingReportTable(invoice.tipo_relatorio, itemsFromSnapshot(invoice.itens_snapshot));
+  const csv = [table.headers, ...table.rows.map(row => billingReportCells(table, row, true))]
+    .map(row => row.map(csvSafeCell).join(";")).join("\r\n");
   const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -147,13 +113,8 @@ function downloadInvoiceCsv(invoice: Invoice) {
 }
 
 function printInvoiceReport(invoice: Invoice) {
-  const reportItems = itemsForReport(invoice);
-  const rows = reportItems.map(item =>
-    `<tr><td>${escapeHtml(item.numero_rol || "—")}</td><td>${escapeHtml(item.data_rol ? dateLabel(item.data_rol) : "—")}</td>
-    <td>${escapeHtml(item.produto)}</td><td>${escapeHtml(item.quantidade)} ${escapeHtml(item.unidade)}</td>
-    <td>${money.format(Number(item.valor_unitario))}</td><td>${money.format(Number(item.valor_total))}</td></tr>`
-  ).join("");
-  if (!rows) {
+  const table = billingReportTable(invoice.tipo_relatorio, itemsFromSnapshot(invoice.itens_snapshot));
+  if (!table.rows.length) {
     toast.error("Esta fatura não possui um relatório de itens salvo.");
     return;
   }
@@ -164,7 +125,8 @@ function printInvoiceReport(invoice: Invoice) {
     </head><body><h1>Relatório de faturamento</h1><p><strong>Cliente:</strong> ${escapeHtml(invoice.cliente.razao_social)}</p>
     <p><strong>Documento:</strong> ${escapeHtml(invoice.cliente.cpf_cnpj || "Não informado")}</p>
     <p><strong>ROLs abertos entre:</strong> ${dateLabel(invoice.periodo_inicio)} e ${dateLabel(invoice.periodo_fim)}</p>
-    <table><thead><tr><th>ROL</th><th>Data</th><th>Peça ou serviço</th><th>Qtd.</th><th>Unitário</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table>
+    <p>${escapeHtml(billingReportLabel(invoice.tipo_relatorio) ?? invoice.tipo_relatorio)}</p>
+    ${billingReportTableHtml(table)}
     <p class="total">Total: ${money.format(Number(invoice.valor_total))}</p></body></html>`;
   const windowRef = openPrintDocument(html);
   if (windowRef) printDocumentWhenReady(windowRef);
@@ -174,7 +136,8 @@ function printInvoiceReport(invoice: Invoice) {
 export function FaturasPeriodoTab({
   start = format(startOfMonth(new Date()), "yyyy-MM-dd"),
   end = format(endOfMonth(new Date()), "yyyy-MM-dd"),
-}: { start?: string; end?: string } = {}) {
+  requestedInvoiceId, onClearInvoice,
+}: { start?: string; end?: string; requestedInvoiceId?: string; onClearInvoice?: () => void } = {}) {
   const { activeArea } = useWorkspace();
   const { activeTenant, user } = useAuth();
   const { allowed: canUseCash } = usePermissaoModulo("caixa");
@@ -183,6 +146,7 @@ export function FaturasPeriodoTab({
   const { configuracao: billingConfig, error: billingConfigError } = useConfiguracoesGerais();
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Invoice | null>(null);
+  const openedFromLink = useRef<string | null>(null);
   const [receiptTarget, setReceiptTarget] = useState<Invoice | null>(null);
   const [dueDate, setDueDate] = useState("");
   const [creatingBoleto, setCreatingBoleto] = useState(false);
@@ -214,22 +178,38 @@ export function FaturasPeriodoTab({
   }, [selected, dueDate, customerData.configPagamento]);
 
   const invoices = useQuery({
-    queryKey: ["period-invoices", activeTenant?.id, user?.id, activeArea, start, end, page],
+    queryKey: ["period-invoices", activeTenant?.id, user?.id, activeArea, requestedInvoiceId, start, end, page],
     queryFn: async () => {
+      if (requestedInvoiceId) {
+        const { data, error } = await supabase.rpc("consultar_fatura_faturamento_por_id", {
+          _area: activeArea, _fatura_id: requestedInvoiceId,
+        });
+        if (error) throw error;
+        return { total: data ? 1 : 0, items: data ? [data as unknown as Invoice] : [] };
+      }
       const { data, error } = await supabase.rpc("consultar_faturas_faturamento_periodo", {
         _area: activeArea, _inicio: start, _fim: end, _pagina: page, _tamanho: PAGE_SIZE,
       });
       if (error) throw error;
       return readInvoices(data);
     },
-    enabled: Boolean(activeTenant && user && validPeriod),
+    enabled: Boolean(activeTenant && user && (validPeriod || requestedInvoiceId)),
   });
 
   const openInvoice = (invoice: Invoice) => {
     setSelected(invoice);
-    setDueDate("");
+    setDueDate(invoice.data_vencimento ?? "");
     setDocuments({ relatorio: true, nota: false, boleto: false });
   };
+
+  useEffect(() => {
+    const invoice = invoices.data?.items[0];
+    if (!requestedInvoiceId || invoice?.id !== requestedInvoiceId || openedFromLink.current === requestedInvoiceId) return;
+    openedFromLink.current = requestedInvoiceId;
+    setSelected(invoice);
+    setDueDate(invoice.data_vencimento ?? "");
+    setDocuments({ relatorio: true, nota: false, boleto: false });
+  }, [invoices.data, requestedInvoiceId]);
 
   const refreshSelectedInvoice = async () => {
     const result = await invoices.refetch();
@@ -298,32 +278,34 @@ export function FaturasPeriodoTab({
     }
   };
 
-  if (!validPeriod) return <p role="alert" className="text-sm text-destructive">Corrija o período antes de consultar as faturas.</p>;
+  if (!validPeriod && !requestedInvoiceId) return <p role="alert" className="text-sm text-destructive">Corrija o período antes de consultar as faturas.</p>;
 
   return <div className="space-y-4">
     {billingConfigError && <p role="alert" className="text-sm text-destructive">Não foi possível carregar as opções de faturamento. A emissão está bloqueada até reconectar.</p>}
-    <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+    {requestedInvoiceId ? <Button variant="outline" size="sm" onClick={onClearInvoice}>Ver faturas do período</Button>
+    : <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
       Faturas com ROLs da operação selecionada cujo período cruza o intervalo. O relatório pode ser reaberto; nota, boleto e envio mostram apenas confirmações reais.
-    </div>
+    </div>}
     <div className="flex items-center justify-between"><h2 className="font-semibold">Faturas</h2><span className="text-sm text-muted-foreground">{invoices.data?.total ?? 0} encontrada(s)</span></div>
     {invoices.isLoading ? <p role="status" className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Consultando faturas...</p>
       : invoices.error ? <div role="alert" className="space-y-2"><p>Não foi possível carregar as faturas: {invoices.error.message}</p><Button variant="outline" onClick={() => void invoices.refetch()}>Tentar novamente</Button></div>
-      : invoices.data?.items.length === 0 ? <div className="rounded-lg border bg-card p-8 text-center text-muted-foreground"><Receipt className="mx-auto mb-2 h-8 w-8" /><p>Nenhuma fatura neste período.</p></div>
+      : invoices.data?.items.length === 0 ? <div className="rounded-lg border bg-card p-8 text-center text-muted-foreground"><Receipt className="mx-auto mb-2 h-8 w-8" /><p>{requestedInvoiceId ? "Fatura indisponível para esta empresa ou operação." : "Nenhuma fatura neste período."}</p></div>
       : <div className="grid gap-3">{invoices.data?.items.map(invoice => <div key={invoice.id} className="flex flex-col gap-3 rounded-lg border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1"><p className="font-semibold">{invoice.cliente.razao_social}</p><p className="text-xs text-muted-foreground">{dateLabel(invoice.periodo_inicio)} a {dateLabel(invoice.periodo_fim)} · cadastro: {clientClassificationLabel(invoice.cliente.classificacao)}</p>
             <p className="text-sm">Relatório {itemsFromSnapshot(invoice.itens_snapshot).length ? "pronto" : "indisponível"} · NFS-e {nfseStatusLabel(invoice.nfse_status)} · Boleto {safeHttpsUrl(invoice.boleto_url) ? "gerado" : "pendente"}</p>
             <p className="text-sm">Recebido {money.format(getFaturaValorRecebido(invoice))} · saldo {money.format(getFaturaSaldo(invoice))} · {paymentLabel(invoice)}</p></div>
           <div className="flex items-center gap-3"><strong>{money.format(Number(invoice.valor_total))}</strong><Button variant="outline" onClick={() => openInvoice(invoice)}>Abrir fatura</Button></div>
         </div>)}</div>}
-    <div className="flex items-center justify-between gap-2 text-sm"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(value => value - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Anterior</Button>
+    {!requestedInvoiceId && <div className="flex items-center justify-between gap-2 text-sm"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(value => value - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Anterior</Button>
       <span>Página {page} de {Math.max(1, Math.ceil((invoices.data?.total ?? 0) / PAGE_SIZE))}</span>
-      <Button variant="outline" size="sm" disabled={page * PAGE_SIZE >= (invoices.data?.total ?? 0)} onClick={() => setPage(value => value + 1)}>Próxima<ChevronRight className="ml-1 h-4 w-4" /></Button></div>
+      <Button variant="outline" size="sm" disabled={page * PAGE_SIZE >= (invoices.data?.total ?? 0)} onClick={() => setPage(value => value + 1)}>Próxima<ChevronRight className="ml-1 h-4 w-4" /></Button></div>}
 
     <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(null); }}>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         {selected && <><DialogHeader><DialogTitle>Fatura de {selected.cliente.razao_social}</DialogTitle>
           <DialogDescription>{dateLabel(selected.periodo_inicio)} a {dateLabel(selected.periodo_fim)} · {money.format(Number(selected.valor_total))}</DialogDescription></DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+            {selected.data_vencimento && <span>Vencimento <strong>{dateLabel(selected.data_vencimento)}</strong></span>}
             <span>Recebido <strong>{money.format(selectedReceived)}</strong> · saldo <strong>{money.format(selectedBalance)}</strong></span>
             {selectedBalance > 0 && getFaturaStatusPagamento(selected) !== "cancelado" && !selected.asaas_charge_id && canUseCash && (
               <Button size="sm" onClick={() => { setReceiptTarget(selected); setSelected(null); }}>

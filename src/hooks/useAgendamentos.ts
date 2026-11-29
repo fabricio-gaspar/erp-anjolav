@@ -45,8 +45,8 @@ export function useAgendamentos() {
         .insert({ ...agendamento, tenant_id: activeTenant.id })
         .select(`
           *,
-          cliente:clientes(razao_social),
-          motorista:motoristas(nome)
+          cliente:clientes!tenant_fk_779ace23a09d07ca9c8e(razao_social),
+          motorista:motoristas!tenant_fk_7783aa2fc413cdbbba51(nome)
         `)
         .single();
       if (error) throw error;

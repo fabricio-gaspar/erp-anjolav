@@ -403,7 +403,7 @@ Deno.serve(async (req) => {
 
     const { data: itemRows, error: itemError } = await supabase
       .from("itens_ordem_servico")
-      .select("quantidade, preco_unitario, subtotal, cor_item, marca_item, avarias, observacoes, posicao_prateleira, produto:produtos!itens_ordem_servico_produto_id_fkey(nome)")
+      .select("quantidade, preco_unitario, subtotal, cor_item, marca_item, avarias, observacoes, posicao_prateleira, quantidade_retida, quantidade_retrabalho, produto:produtos!itens_ordem_servico_produto_id_fkey(nome)")
       .eq("ordem_servico_id", order.id);
     if (itemError) throw itemError;
 
@@ -416,6 +416,8 @@ Deno.serve(async (req) => {
       avarias: string | null;
       observacoes: string | null;
       posicao_prateleira: string | null;
+      quantidade_retida: number | null;
+      quantidade_retrabalho: number | null;
       produto: { nome: string } | Array<{ nome: string }> | null;
     }>;
     const items = rawItems.map((item) => ({
@@ -424,9 +426,10 @@ Deno.serve(async (req) => {
     }));
     if (items.length === 0) return json(req, { error: "ROL sem peças persistidas" }, 409);
     const allItemsPositioned = items.length > 0 && items.every((item) => Boolean(plainText(item.posicao_prateleira, 120)));
-    const isReady = allItemsPositioned;
+    const isReady = allItemsPositioned && order.status !== "entregue"
+      && items.every((item) => !(Number(item.quantidade_retida) > 0 || Number(item.quantidade_retrabalho) > 0));
     if (evento !== "rol_entrada" && !isReady) {
-      return json(req, { error: "O ROL só pode avisar o cliente após ficar pronto e ter todas as posições registradas" }, 409);
+      return json(req, { error: "Confira se o ROL está em aberto, com todas as posições registradas e sem pendências de qualidade" }, 409);
     }
     if (evento === "rol_pronto_retirada" && order.entrega_modalidade !== "balcao") {
       return json(req, { error: "Este ROL não é de retirada" }, 409);

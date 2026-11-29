@@ -1,3 +1,4 @@
+import { industrialClosingDescription } from "@/lib/customerPaymentTerms";
 import { useEffect, useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
 import {
@@ -273,9 +274,7 @@ export function ClienteContrato({ clienteId }: ClienteContratoProps) {
 
   const handleFrequency = (value: PeriodicidadeContrato) => {
     setFrequency(value);
-    if (value === "avulso") setClosingDay("");
-    else if (!closingDay) setClosingDay("1");
-    else if (value === "quinzenal" && Number(closingDay) > 16) setClosingDay("1");
+    setClosingDay(value === "mensal" ? "1" : value === "quinzenal" ? "16" : "");
   };
 
   const handleSave = () => {
@@ -469,6 +468,7 @@ export function ClienteContrato({ clienteId }: ClienteContratoProps) {
               <div className="space-y-2">
                 <Label htmlFor="contract-closing-day">Dia do fechamento</Label>
                 <Input id="contract-closing-day" type="number" min={1} max={frequency === "quinzenal" ? 16 : 31} value={closingDay} onChange={(event) => setClosingDay(event.target.value)} disabled={!billingAuthorized || frequency === "avulso"} />
+                <p className="text-xs text-muted-foreground">{industrialClosingDescription(frequency, Number(closingDay))}</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="contract-due-day">Dia do vencimento *</Label>

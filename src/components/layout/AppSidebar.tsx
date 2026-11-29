@@ -72,7 +72,7 @@ const NavItem = ({ route, icon: Icon, compact = false }: NavItemProps) => {
     <NavLink
       to={route.path}
       className={cn(
-        "group flex items-center gap-3 rounded-md font-semibold transition-all duration-200 relative mx-3",
+        "group flex items-center gap-3 rounded-md font-semibold transition-colors duration-200 relative mx-3",
         compact ? "px-2 py-1.5 text-[10px] gap-1.5" : "px-3 py-2.5 text-[13px]",
         isActive
           ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
@@ -152,7 +152,7 @@ const NavGroup = ({ title, icon: GroupIcon, children, defaultOpen = true, compac
       <button
         onClick={toggle}
         className={cn(
-          "flex items-center gap-3 w-full rounded-md font-semibold transition-all duration-200",
+          "flex items-center gap-3 w-full rounded-md font-semibold transition-colors duration-200",
           compact ? "px-2 py-1.5 mx-1.5 text-[10px] gap-1.5" : "px-3 py-2.5 mx-2 text-[12px]",
           (isOpen || hasActiveChild)
             ? "bg-sidebar-accent text-sidebar-accent-foreground"
@@ -170,7 +170,7 @@ const NavGroup = ({ title, icon: GroupIcon, children, defaultOpen = true, compac
         />
       </button>
       <div className={cn(
-        "overflow-hidden transition-all duration-200 pl-4",
+        "overflow-hidden transition-colors duration-200 pl-4",
         isOpen ? "max-h-96 opacity-100 mt-1" : "max-h-0 opacity-0"
       )}>
         {children}
@@ -361,7 +361,7 @@ const CollapseButton = () => {
     <button
       onClick={toggleSidebar}
       className={cn(
-      "absolute -right-3 top-6 flex items-center justify-center w-6 h-6 rounded-full bg-sidebar-primary text-sidebar-primary-foreground shadow-md hover:scale-110 transition-all duration-200 z-50",
+      "absolute -right-3 top-6 flex items-center justify-center w-6 h-6 rounded-full bg-sidebar-primary text-sidebar-primary-foreground shadow-md hover:scale-110 transition-colors duration-200 z-50",
         "border border-sidebar-background"
       )}
     >
@@ -401,7 +401,7 @@ export function AppSidebar({ isMobile, onItemClick }: AppSidebarProps) {
   return (
     <TooltipProvider>
       <aside className={cn(
-        "h-screen bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex flex-col transition-all duration-300 shadow-[4px_0_18px_rgba(23,30,46,0.08)]",
+        "h-screen bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex flex-col transition-colors duration-300 shadow-[4px_0_18px_rgba(23,30,46,0.08)]",
         isMobile ? "w-full" : "fixed left-0 top-0 z-40",
         !isMobile && (effectiveCollapsed ? "w-16" : "w-56")
       )}>
@@ -409,7 +409,7 @@ export function AppSidebar({ isMobile, onItemClick }: AppSidebarProps) {
 
         {/* Logo */}
         <div className={cn(
-          "flex items-center justify-center transition-all border-b border-sidebar-border",
+          "flex items-center justify-center transition-colors border-b border-sidebar-border",
           effectiveCollapsed ? "h-16 px-2" : "h-20 px-4"
         )}>
           <div className="flex items-center gap-3">

@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -21,14 +21,36 @@ import { ReagendarModal } from "@/components/agenda/ReagendarModal";
 import { DeliveryWorkspace } from "@/components/delivery/DeliveryWorkspace";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadCsv } from "@/lib/csvExport";
+import { normalizeFinancialAccountDate } from "@/lib/financialAccountDirectory";
 
 type ViewType = "semanal" | "quinzenal" | "mensal" | "30dias";
 
 const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 export default function Agenda() {
+  const [searchParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const inAdmin = pathname === "/admin/operacoes/agenda";
+  if (inAdmin && searchParams.get("view") === "rotas") {
+    const next = new URLSearchParams(searchParams);
+    next.delete("view");
+    return <Navigate replace to={`/admin/operacoes/delivery${next.size ? `?${next}` : ""}`} />;
+  }
+  return <AgendaCalendar inAdmin={inAdmin} />;
+}
+
+function AgendaCalendar({ inAdmin }: { inAdmin: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeArea } = useWorkspace();
+  const presetStart = normalizeFinancialAccountDate(searchParams.get("inicio"));
+  const presetEnd = normalizeFinancialAccountDate(searchParams.get("fim"));
+  const pendingPeriod = searchParams.get("pendentes") === "1" && presetStart && presetEnd && presetStart <= presetEnd
+    ? { inicio: presetStart, fim: presetEnd } : undefined;
+  const clearPeriod = () => setSearchParams(current => {
+    const next = new URLSearchParams(current);
+    for (const key of ["inicio", "fim", "pendentes"]) next.delete(key);
+    return next;
+  }, { replace: true });
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewType, setViewType] = useState<ViewType>("30dias");
   const [filterRetirada, setFilterRetirada] = useState(searchParams.get("tipo") !== "entrega");
@@ -97,7 +119,7 @@ export default function Agenda() {
   } = useAgendamentos();
   const confirmarRetirada = useConfirmarRetiradaAgendamento();
 
-  const { data: agendamentos = [], isLoading } = useFilteredAgendamentos(filtroData);
+  const { data: agendamentos = [], isLoading, isError, refetch } = useFilteredAgendamentos(pendingPeriod ?? filtroData, { pendingOnly: Boolean(pendingPeriod) });
 
   const formatDateRange = () => {
     const start = format(startDate, "dd MMM", { locale: ptBR });
@@ -149,7 +171,7 @@ export default function Agenda() {
   }), [agendamentos, filterEntrega, filterRetirada, showCanceled, showCompleted]);
 
   const exportAgenda = () => {
-    downloadCsv(`agenda-${format(startDate, "yyyy-MM-dd")}-${format(endDate, "yyyy-MM-dd")}.csv`, visibleAgendamentos, [
+    downloadCsv(`agenda-${(pendingPeriod ?? filtroData).inicio}-${(pendingPeriod ?? filtroData).fim}.csv`, visibleAgendamentos, [
       { header: "Data", value: (item) => item.data },
       { header: "Horário", value: (item) => item.horario },
       { header: "Tipo", value: (item) => item.tipo === "retirada" ? "Retirada" : "Entrega" },
@@ -231,13 +253,14 @@ export default function Agenda() {
     setReagendarModalOpen(true);
   };
 
+  const title = inAdmin ? "Agenda" : "Agenda e Delivery";
   return (
-    <AppLayout title="Agenda e Delivery" subtitle={activeArea === "central" ? "Agendamentos, coletas, entregas e rotas" : `Agendamentos, coletas, entregas e rotas · ${activeArea === "residencial" ? "Doméstico" : "Industrial"}`}>
-      <div className="page-shell">
+    <AppLayout title={title} subtitle={inAdmin ? "Agendamentos de coleta e entrega" : activeArea === "central" ? "Agendamentos, coletas, entregas e rotas" : `Agendamentos, coletas, entregas e rotas · ${activeArea === "residencial" ? "Doméstico" : "Industrial"}`}>
+      <div className="page-shell admin-agenda">
         <PageHeader
           eyebrow="Logística e agendamentos"
-          title="Agenda e Delivery"
-          description="Organize agendamentos, coletas, entregas e rotas por período"
+          title={title}
+          description={inAdmin ? "Organize os agendamentos de coleta e entrega por período" : "Organize agendamentos, coletas, entregas e rotas por período"}
           actions={(
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
               <Button variant="outline" onClick={exportAgenda} disabled={visibleAgendamentos.length === 0} className="gap-2">
@@ -251,7 +274,7 @@ export default function Agenda() {
           )}
         />
 
-        <Tabs value={workspaceView} onValueChange={(value) => setWorkspaceView(value as "agenda" | "rotas")}>
+        {!inAdmin && <Tabs value={workspaceView} onValueChange={(value) => setWorkspaceView(value as "agenda" | "rotas")}>
           <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl bg-muted/70 p-1 sm:w-[360px]">
             <TabsTrigger value="agenda" className="gap-2 py-2.5 font-bold">
               <Package className="h-4 w-4" /> Agenda
@@ -260,9 +283,29 @@ export default function Agenda() {
               <Truck className="h-4 w-4" /> Delivery
             </TabsTrigger>
           </TabsList>
-        </Tabs>
+        </Tabs>}
 
-        {workspaceView === "agenda" ? (
+        {(inAdmin || workspaceView === "agenda") ? pendingPeriod ? (
+          <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Agendamentos pendentes do período">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-semibold">Agendamentos pendentes</h2>
+                <p className="text-sm text-muted-foreground">{pendingPeriod.inicio.split("-").reverse().join("/")} a {pendingPeriod.fim.split("-").reverse().join("/")}</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={clearPeriod}>Voltar ao calendário</Button>
+            </div>
+            {isLoading ? <p role="status">Consultando agendamentos…</p>
+              : isError ? <div role="alert"><p>Não foi possível consultar os agendamentos.</p><Button variant="outline" onClick={() => void refetch()}>Tentar novamente</Button></div>
+              : visibleAgendamentos.length > 0 ? <ul className="grid gap-2 md:grid-cols-2">
+                {visibleAgendamentos.map(item => <li key={item.id} className="rounded-md border p-2">
+                  <p className="mb-1 text-xs font-semibold text-muted-foreground">{item.data.split("-").reverse().join("/")}</p>
+                  <AgendaEventCard agendamento={item} onMarkCompleted={handleMarkCompleted} onCancel={openCancelarModal}
+                    onReschedule={openReagendarModal} onAssignDriver={openMotoristaModal}
+                    onAddObservation={openObservacaoModal} onViewDetails={openDetalhesModal} />
+                </li>)}
+              </ul> : <p className="text-sm text-muted-foreground">Nenhum agendamento pendente neste período.</p>}
+          </section>
+        ) : (
         <div className="space-y-3">
         {/* Header with filters and navigation */}
         <div className="page-toolbar md:justify-between">
@@ -271,6 +314,7 @@ export default function Agenda() {
             <Button
               variant={filterRetirada ? "default" : "ghost"}
               size="sm"
+              aria-pressed={filterRetirada}
               onClick={() => setFilterRetirada(!filterRetirada)}
               className={`gap-2 ${filterRetirada ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
             >
@@ -281,8 +325,9 @@ export default function Agenda() {
             <Button
               variant={filterEntrega ? "default" : "ghost"}
               size="sm"
+              aria-pressed={filterEntrega}
               onClick={() => setFilterEntrega(!filterEntrega)}
-              className={`gap-2 ${filterEntrega ? "bg-emerald-500 text-white hover:bg-emerald-600" : "text-muted-foreground"}`}
+              className={`admin-agenda-delivery gap-2 ${filterEntrega ? "bg-emerald-500 text-white hover:bg-emerald-600" : "text-muted-foreground"}`}
             >
               <Truck className="h-4 w-4" />
               Entrega
@@ -293,6 +338,7 @@ export default function Agenda() {
             <Button
               variant="ghost"
               size="sm"
+              aria-pressed={showCompleted}
               onClick={() => setShowCompleted(!showCompleted)}
               className={`gap-1.5 text-xs ${showCompleted ? "text-emerald-600" : "text-muted-foreground"}`}
             >
@@ -303,6 +349,7 @@ export default function Agenda() {
             <Button
               variant="ghost"
               size="sm"
+              aria-pressed={showCanceled}
               onClick={() => setShowCanceled(!showCanceled)}
               className={`gap-1.5 text-xs ${showCanceled ? "text-destructive" : "text-muted-foreground"}`}
             >

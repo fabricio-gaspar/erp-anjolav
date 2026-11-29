@@ -119,7 +119,7 @@ export function useFolhaBeneficiosPorPeriodo(inicio: Date, fim: Date) {
       if (!activeTenant) return [];
       const { data: payrolls, error: payrollError } = await supabase
         .from("folha_pagamento")
-        .select("id, competencia, funcionario:funcionarios(nome, empregador_cnpj, empregador_nome)")
+        .select("id, competencia, funcionario:funcionarios!folha_pagamento_funcionario_id_fkey(nome, empregador_cnpj, empregador_nome)")
         .eq("tenant_id", activeTenant.id)
         .gte("competencia", initialDate)
         .lte("competencia", finalDate);

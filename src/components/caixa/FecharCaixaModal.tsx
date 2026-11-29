@@ -11,6 +11,7 @@ import { CurrencyInput } from "@/components/ui/currency-input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, AlertTriangle, CheckCircle, Clock3, Printer } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 import { useFecharCaixa, Caixa, useResumoCaixa } from "@/hooks/useCaixa";
 import { parseCurrencyToNumber } from "@/lib/currencyUtils";
 import { cn } from "@/lib/utils";
@@ -55,6 +56,8 @@ export function FecharCaixaModal({
   const idempotencyKeyRef = useRef<string | null>(null);
   const printAfterCloseRef = useRef(false);
 
+  const { funcionario, user } = useAuth();
+  const closingOperator = funcionario?.nome || user?.email || "Não identificado";
   const fecharCaixa = useFecharCaixa();
   const { data: resumo, isLoading: resumoLoading, isError: resumoError, refetch: refetchResumo } = useResumoCaixa(caixa?.id, open);
 
@@ -164,6 +167,7 @@ export function FecharCaixaModal({
         const html = generateCashCloseReceiptHTML({
           identifier: caixa.identificador_caixa || "Caixa principal",
           operator: caixa.operador,
+          closingOperator,
           openedAt: resumo?.abertoEm ?? caixa.data_abertura,
           closedAt,
           openingFloat: Number(resumo?.fundoAbertura ?? caixa.valor_abertura ?? 0),
@@ -251,8 +255,12 @@ export function FecharCaixaModal({
           <div className="bg-muted/50 rounded-lg p-4">
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
               <div>
-                <p className="text-muted-foreground">Operador</p>
+                <p className="text-muted-foreground">Aberto por</p>
                 <p className="font-medium">{caixa?.operador}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Fechamento por</p>
+                <p className="font-medium">{closingOperator}</p>
               </div>
               <div>
                 <p className="text-muted-foreground">Abertura</p>

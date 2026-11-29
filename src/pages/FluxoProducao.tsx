@@ -32,7 +32,7 @@ import { useFilteredOrdensServico } from "@/hooks/useFilteredOrdensServico";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useHistoricoMultiplasOS } from "@/hooks/useHistoricoProducaoResumo";
 import { useAgendamentosRetiradaPendentes } from "@/hooks/useFluxoProducao";
-import { format, formatDistanceToNow, isSameDay, parseISO } from "date-fns";
+import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { FormularioEtapa } from "@/components/producao/FormularioEtapa";
 import { MiniHistorico, extrairDadosHistorico } from "@/components/producao/MiniHistorico";
@@ -52,17 +52,14 @@ const FluxoProducao = () => {
   const [selectedOS, setSelectedOS] = useState<{ id: string; status: string; next: string } | null>(null);
   const [filtroPrevisao, setFiltroPrevisao] = useState<Date | null>(null);
   const [filtroPrioridade, setFiltroPrioridade] = useState<string | null>(null);
+  const [view, setView] = useState("filas");
+  const promisedDay = filtroPrevisao ? format(filtroPrevisao, "yyyy-MM-dd") : undefined;
 
-  const { data: ordensServico = [], isLoading, error } = useFilteredOrdensServico();
-  const { data: agendamentosPendentes = [] } = useAgendamentosRetiradaPendentes();
-
-  const ordensDoFiltro = useMemo(() => ordensServico.filter((os) => {
-    if (!filtroPrevisao) return true;
-    return Boolean(os.data_previsao_entrega && isSameDay(parseISO(os.data_previsao_entrega), filtroPrevisao));
-  }), [ordensServico, filtroPrevisao]);
-
-  const osIds = useMemo(() => ordensDoFiltro.map((os) => os.id), [ordensDoFiltro]);
-  const { data: historicosPorOS = {} } = useHistoricoMultiplasOS(osIds);
+  const { data: ordensServico = [], isLoading, isFetching, error, refetch } = useFilteredOrdensServico(view !== "finalizadas", {
+    stage: "active",
+    promisedDay,
+  });
+  const { data: agendamentosPendentes = [] } = useAgendamentosRetiradaPendentes(view === "kanban", promisedDay);
 
   const osByStatus = useMemo(() => {
     const grouped: Record<string, typeof ordensServico> = {};
@@ -70,12 +67,8 @@ const FluxoProducao = () => {
       grouped[col.id] = [];
     });
 
-    ordensDoFiltro
-      .filter((os) => {
-        if (os.status === "cancelada" || os.status === "entregue") return false;
-        // Workspace filtering is now handled by the hook
-        return true;
-      })
+    if (view !== "kanban") return grouped;
+    ordensServico
       .filter(
         (os) =>
           os.numero.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -91,7 +84,14 @@ const FluxoProducao = () => {
       });
 
     return grouped;
-  }, [ordensDoFiltro, searchTerm, filtroPrioridade]);
+  }, [ordensServico, searchTerm, filtroPrioridade, view]);
+
+  const visibleHistoryIds = useMemo(() => {
+    if (view === "kanban") return Object.values(osByStatus).flatMap((orders) => orders.map((order) => order.id));
+    if (view === "expedicao") return ordensServico.filter((order) => order.status === "expedicao").map((order) => order.id);
+    return [];
+  }, [ordensServico, osByStatus, view]);
+  const { data: historicosPorOS = {} } = useHistoricoMultiplasOS(visibleHistoryIds);
 
   const totalEmProducao = ordensServico.filter(
     (os) => !["entregue", "cancelada", "retirada"].includes(os.status)
@@ -118,7 +118,9 @@ const FluxoProducao = () => {
     }
   };
 
-  const subtitle = `${totalAguardando} aguardando · ${totalEmProducao} em produção · ${totalProntas} prontas`;
+  const subtitle = view === "finalizadas" ? "Histórico de entregas" :
+    view === "kanban" ? `${totalAguardando} aguardando · ${totalEmProducao} em produção · ${totalProntas} prontas`
+      : `${totalEmProducao} em produção · ${totalProntas} prontas`;
 
   return (
     <AppLayout title="Produção" subtitle={activeArea === "central" ? subtitle : `${subtitle} · ${activeArea === "residencial" ? "Doméstico" : "Industrial"}`}>
@@ -130,11 +132,8 @@ const FluxoProducao = () => {
         />
 
         <div className="content-panel space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold">Previsão de conclusão</p>
-            <p className="text-xs text-muted-foreground">Filtre as filas e a expedição por dia.</p>
-          </div>
+        {view !== "finalizadas" && <div className="page-toolbar justify-between">
+          <p className="text-sm font-semibold">Previsão de conclusão</p>
           <div className="flex items-center gap-2">
             <Popover>
               <PopoverTrigger asChild>
@@ -148,9 +147,13 @@ const FluxoProducao = () => {
               </PopoverContent>
             </Popover>
             {filtroPrevisao && <Button variant="ghost" size="sm" className="h-8 px-2" onClick={() => setFiltroPrevisao(null)}>Limpar</Button>}
+            <Button type="button" variant="outline" size="icon" className="h-8 w-8" aria-label="Atualizar fila de produção" disabled={isFetching} onClick={() => void refetch()}>
+              <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
+            </Button>
           </div>
-        </div>
-        <Tabs defaultValue="filas" className="space-y-3">
+        </div>}
+        {error && view !== "finalizadas" && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">Não foi possível carregar os ROLs. Use Atualizar para tentar novamente.</p>}
+        <Tabs value={view} onValueChange={setView} className="space-y-3">
           <TabsList className="page-tabs-list">
             <TabsTrigger value="filas" className="page-tab-trigger">Filas</TabsTrigger>
             <TabsTrigger value="kanban" className="page-tab-trigger">Kanban</TabsTrigger>
@@ -160,7 +163,7 @@ const FluxoProducao = () => {
 
           <TabsContent value="filas" className="mt-0">
             <ProductionQueueWorkspace
-              orders={ordensDoFiltro}
+              orders={ordensServico}
               isLoading={isLoading}
               onAdvance={handleOrderAdvance}
             />
@@ -204,9 +207,6 @@ const FluxoProducao = () => {
                   </DropdownMenuContent>
                 </DropdownMenu>
 
-                <Button variant="outline" size="icon" className="h-9 w-9" onClick={() => window.location.reload()}>
-                  <RefreshCw className="w-4 h-4" />
-                </Button>
               </div>
             </div>
 
@@ -257,7 +257,7 @@ const FluxoProducao = () => {
                                     key={os.id}
                                     onClick={() => handleCardClick(os.id, os.status, getNextProductionStage(os.status) || undefined)}
                                     className={cn(
-                                      "bg-card border rounded-lg p-3 shadow-sm transition-all",
+                                      "bg-card border rounded-lg p-3 shadow-sm transition-colors",
                                       getNextProductionStage(os.status) ? "cursor-pointer hover:shadow-md hover:border-primary/50 hover:-translate-y-0.5" : ""
                                     )}
                                   >
@@ -316,11 +316,11 @@ const FluxoProducao = () => {
           </TabsContent>
 
           <TabsContent value="expedicao" className="mt-0">
-            <ExpeditionWorkspace
-              orders={ordensDoFiltro}
+            {isLoading ? <p role="status" className="py-6 text-center text-sm text-muted-foreground">Consultando expedição…</p> : !error && <ExpeditionWorkspace
+              orders={ordensServico}
               histories={historicosPorOS}
               onAdvance={handleOrderAdvance}
-            />
+            />}
           </TabsContent>
 
           <TabsContent value="finalizadas" className="mt-0">

@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { ROLPreviewConfig } from "@/components/configuracoes/ROLPreview";
 import { generateROLHTMLWithData, generateROLDisponibilidadeHTMLWithData, buildRolOrderDetails, type PrintOSData, type RolOrderCommercialSnapshot } from "@/lib/rolPrint";
-import { formatRolItemDetails } from "@/lib/rolItemDetails";
+import { formatRolItemDetails, getRolItemOperation } from "@/lib/rolItemDetails";
 export { generateROLHTMLWithData, generateROLDisponibilidadeHTMLWithData, type PrintOSData } from "@/lib/rolPrint";
 import { generateCode128BPattern } from "@/lib/code128";
 import { buildItemScanCode, buildOrderScanCode } from "@/lib/orderScanner";
@@ -127,6 +127,7 @@ export async function fetchOSPrintData(ordemServicoId: string): Promise<PrintOSD
       precoUnitario: Number(item.preco_unitario),
       subtotal: Number(item.subtotal),
       posicaoPrateleira: item.posicao_prateleira || null,
+      operacao: getRolItemOperation(item.observacoes),
       detalhes: formatRolItemDetails(item),
     }));
 
@@ -201,6 +202,7 @@ export async function fetchOSPrintData(ordemServicoId: string): Promise<PrintOSD
       itens: itensFormatted,
       ...orderDetails,
       dataEmissao: new Date(ordem.created_at),
+      dataEntrada: ordem.data_retirada ? new Date(`${ordem.data_retirada}T12:00:00`) : undefined,
       previsaoEntrega: ordem.data_previsao_entrega ? new Date(ordem.data_previsao_entrega + 'T00:00:00') : undefined,
       recebimentoModalidade: ordem.recebimento_modalidade,
       entregaModalidade: ordem.entrega_modalidade,

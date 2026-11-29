@@ -148,7 +148,7 @@ export function useHistoricoProducao(ordemServicoId: string | null) {
 export function useMetricasProducao(enabled = true) {
   const { activeArea } = useWorkspace();
   const { activeTenant, session } = useAuth();
-  const { data: metricas, isLoading, error } = useQuery({
+  const { data: metricas, isLoading, error, refetch } = useQuery({
     queryKey: ["metricas_producao", session?.user.id, activeTenant?.id, activeArea],
     queryFn: async () => {
       if (!session?.user.id || !activeTenant?.id) {
@@ -182,7 +182,7 @@ export function useMetricasProducao(enabled = true) {
     enabled: enabled && Boolean(session?.user.id && activeTenant?.id),
   });
 
-  return { metricas, isLoading, error };
+  return { metricas, isLoading, error, refetch };
 }
 
 // Hook para agenda do dia
@@ -458,6 +458,7 @@ export interface ItemDisponibilizacaoDia {
   observacoes: string | null;
   posicaoPrateleira: string | null;
   disponivel: boolean;
+  pendenciaQualidade: boolean;
 }
 
 /**
@@ -481,7 +482,8 @@ export function useItensDisponibilizacaoDia(
 
   return useQuery({
     queryKey: ["itens-disponibilizacao-dia", session?.user.id, activeTenant?.id, activeArea, dataInicial, dataFinal, filter],
-    queryFn: async () => {
+    staleTime: 20_000,
+    queryFn: async ({ signal }) => {
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para consultar a disponibilização");
       }
@@ -492,7 +494,7 @@ export function useItensDisponibilizacaoDia(
           id, numero, data_previsao_entrega, entrega_modalidade, status, origem,
           cliente:clientes!ordens_servico_cliente_id_fkey!inner(razao_social, nome_fantasia, classificacao, tenant_id),
           itens:itens_ordem_servico!itens_ordem_servico_ordem_servico_id_fkey(
-            id, quantidade, cor_item, observacoes, posicao_prateleira,
+            id, quantidade, cor_item, observacoes, posicao_prateleira, quantidade_retida, quantidade_retrabalho,
             produto:produtos!itens_ordem_servico_produto_id_fkey(nome, unidade)
           )
         `)
@@ -503,14 +505,22 @@ export function useItensDisponibilizacaoDia(
         .neq("status", "cancelada")
         .neq("status", "entregue")
         .order("data_previsao_entrega", { ascending: true })
-        .order("created_at", { ascending: true });
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .abortSignal(signal);
       if (allowedOrigins) query = query.in("origem", [...allowedOrigins]);
       if (activeArea !== "central") query = query.in("cliente.classificacao", clientClassificationValuesForArea(activeArea));
 
-      const { data, error } = await query;
-      if (error) throw error;
+      const orders: NonNullable<Awaited<typeof query>["data"]> = [];
+      const pageSize = 400;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await query.range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        orders.push(...data);
+        if (data.length < pageSize) break;
+      }
 
-      const rows = (data ?? []).flatMap((order) => {
+      const rows = orders.flatMap((order) => {
         const rawOrder = order as unknown as {
           id: string;
           numero: string;
@@ -524,6 +534,8 @@ export function useItensDisponibilizacaoDia(
             cor_item: string | null;
             observacoes: string | null;
             posicao_prateleira: string | null;
+            quantidade_retida: number | null;
+            quantidade_retrabalho: number | null;
             produto: { nome: string; unidade: string | null } | null;
           }>;
         };
@@ -542,6 +554,7 @@ export function useItensDisponibilizacaoDia(
           observacoes: item.observacoes,
           posicaoPrateleira: item.posicao_prateleira,
           disponivel: Boolean(item.posicao_prateleira?.trim()),
+          pendenciaQualidade: Number(item.quantidade_retida) > 0 || Number(item.quantidade_retrabalho) > 0,
         } satisfies ItemDisponibilizacaoDia));
       });
 

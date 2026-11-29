@@ -9,6 +9,7 @@ interface UseStockMovementDirectoryOptions {
   pageSize: number;
   search: string;
   type: StockMovementDirectoryType;
+  enabled?: boolean;
 }
 
 export interface StockMovementDirectoryItem {
@@ -62,6 +63,7 @@ export function useStockMovementDirectory({
   pageSize,
   search,
   type,
+  enabled = true,
 }: UseStockMovementDirectoryOptions) {
   const { activeTenant, session } = useAuth();
   const { activeArea } = useWorkspace();
@@ -77,7 +79,7 @@ export function useStockMovementDirectory({
       search,
       type,
     ],
-    enabled: Boolean(session?.user.id && activeTenant?.id),
+    enabled: enabled && Boolean(session?.user.id && activeTenant?.id),
     retry: false,
     queryFn: async (): Promise<StockMovementDirectoryPage> => {
       if (!session?.user.id || !activeTenant?.id) {

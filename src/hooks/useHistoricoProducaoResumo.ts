@@ -27,7 +27,7 @@ export function useHistoricoProducaoResumo(ordemServicoId: string | null) {
         .from("historico_producao")
         .select(`
           *,
-          funcionario:funcionarios(nome),
+          funcionario:funcionarios!historico_producao_funcionario_id_fkey(nome),
           ordem:ordens_servico!historico_producao_ordem_servico_id_fkey!inner(origem, tenant_id)
         `)
         .eq("ordem_servico_id", ordemServicoId)
@@ -100,7 +100,7 @@ export function useHistoricoMultiplasOS(ordemServicoIds: string[]) {
         .from("historico_producao")
         .select(`
           *,
-          funcionario:funcionarios(nome),
+          funcionario:funcionarios!historico_producao_funcionario_id_fkey(nome),
           ordem:ordens_servico!historico_producao_ordem_servico_id_fkey!inner(origem, tenant_id)
         `)
         .in("ordem_servico_id", stableOrderIds)
@@ -148,7 +148,7 @@ export function useMetricasProducaoAvancadas() {
         .from("historico_producao")
         .select(`
           *,
-          funcionario:funcionarios(nome),
+          funcionario:funcionarios!historico_producao_funcionario_id_fkey(nome),
           ordem:ordens_servico!historico_producao_ordem_servico_id_fkey!inner(origem, tenant_id)
         `)
         .filter("tenant_id", "eq", activeTenant.id)

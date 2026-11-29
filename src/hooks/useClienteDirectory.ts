@@ -15,6 +15,7 @@ interface UseClienteDirectoryOptions {
   pageSize: number;
   search: string;
   status: ClientDirectoryStatus;
+  enabled?: boolean;
 }
 
 export interface ClienteDirectoryPage {
@@ -24,7 +25,7 @@ export interface ClienteDirectoryPage {
   pageSize: number;
 }
 
-export function useClienteDirectory({ page, pageSize, search, status }: UseClienteDirectoryOptions) {
+export function useClienteDirectory({ page, pageSize, search, status, enabled = true }: UseClienteDirectoryOptions) {
   const { activeTenant, session } = useAuth();
   const { activeArea } = useWorkspace();
   const range = getClientDirectoryRange(page, pageSize);
@@ -41,7 +42,7 @@ export function useClienteDirectory({ page, pageSize, search, status }: UseClien
       searchFilter,
       status,
     ],
-    enabled: Boolean(session?.user.id && activeTenant?.id),
+    enabled: enabled && Boolean(session?.user.id && activeTenant?.id),
     queryFn: async (): Promise<ClienteDirectoryPage> => {
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar clientes");

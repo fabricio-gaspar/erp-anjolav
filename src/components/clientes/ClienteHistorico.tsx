@@ -43,9 +43,9 @@ export function ClienteHistorico({ clienteId }: { clienteId: string | null }) {
         .from("ordens_servico")
         .select(`
           id, numero, created_at, status_pagamento,
-          itens:itens_ordem_servico!itens_ordem_servico_ordem_servico_id_fkey (
+          itens:itens_ordem_servico!itens_ordem_servico_ordem_servico_id_fkey(
             id, quantidade, subtotal,
-            produto:produtos!itens_ordem_servico_produto_id_fkey (nome)
+            produto:produtos!itens_ordem_servico_produto_id_fkey(nome)
           )
         `, { count: "exact" })
         .eq("cliente_id", clienteId)

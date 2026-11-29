@@ -1,5 +1,6 @@
 import { format, endOfMonth, startOfMonth, subMonths } from "date-fns";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { IndustrialClosingAlert } from "@/components/dashboard/OverviewPriorityAlerts";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,6 +12,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { usePermissaoModulo } from "@/hooks/usePermissoesUsuario";
 import { FaturamentoPeriodoTab } from "@/components/lancamentos/FaturamentoPeriodoTab";
+import { parseFinancialDocumentId } from "@/lib/financialAccountDirectory";
 import { FaturasPeriodoTab } from "@/components/lancamentos/FaturasPeriodoTab";
 
 const today = new Date();
@@ -31,7 +33,22 @@ export default function Lancamentos() {
   const start = searchParams.get("inicio") || DEFAULT_START;
   const end = searchParams.get("fim") || DEFAULT_END;
   const requestedTab = searchParams.get("tab");
-  const activeTab = requestedTab === "faturas" || requestedTab === "historico" ? "faturas" : "periodo";
+  const requestedClientId = activeArea !== "residencial"
+    ? parseFinancialDocumentId(searchParams.get("cliente")) : undefined;
+  const requestedInvoiceId = parseFinancialDocumentId(searchParams.get("fatura"));
+  const clearFilter = (key: "cliente" | "fatura") => setSearchParams(current => {
+    const next = new URLSearchParams(current);
+    next.delete(key);
+    if (key === "fatura") next.set("tab", "faturas");
+    return next;
+  }, { replace: true });
+  const activeTab = requestedInvoiceId || requestedTab === "faturas" || requestedTab === "historico" ? "faturas" : "periodo";
+  const selectTab = (tab: string) => setSearchParams(current => {
+    const next = new URLSearchParams(current);
+    next.set("tab", tab);
+    if (tab !== "faturas") next.delete("fatura");
+    return next;
+  }, { replace: true });
   const setField = (key: string, value: string) => setSearchParams(current => {
     const next = new URLSearchParams(current);
     next.set(key, value);
@@ -60,24 +77,27 @@ export default function Lancamentos() {
       <PageHeader eyebrow="Financeiro" title={TITLE}
         description={`Consulte os ROLs ${activeArea === "industrial" ? "industriais" : activeArea === "residencial" ? "domésticos" : "das duas operações"} pela data de abertura, confira o relatório e acompanhe as faturas.`} />
       <div className="content-panel space-y-5">
-        <div className="grid gap-3 rounded-lg border bg-card p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        {!requestedInvoiceId && <div className="grid gap-3 rounded-lg border bg-card p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
           <div className="space-y-1"><Label htmlFor="billing-start">Data inicial</Label><Input id="billing-start" type="date" value={start} onChange={event => setField("inicio", event.target.value)} /></div>
           <div className="space-y-1"><Label htmlFor="billing-end">Data final</Label><Input id="billing-end" type="date" value={end} onChange={event => setField("fim", event.target.value)} /></div>
           <div className="flex flex-wrap items-center gap-2 pb-1">
             <Button type="button" variant="outline" size="sm" onClick={() => setMonth(new Date())}>Mês atual</Button>
             <Button type="button" variant="outline" size="sm" onClick={() => setMonth(subMonths(new Date(), 1))}>Mês anterior</Button>
           </div>
-        </div>
-        <Tabs value={activeTab} onValueChange={value => setField("tab", value)} className="w-full">
+        </div>}
+        <Tabs value={activeTab} onValueChange={selectTab} className="w-full">
           <TabsList className="page-tabs-list">
             <TabsTrigger value="periodo" className="page-tab-trigger gap-2"><FileCheck2 className="h-4 w-4" />Conferir e fechar</TabsTrigger>
             <TabsTrigger value="faturas" className="page-tab-trigger gap-2"><Receipt className="h-4 w-4" />Faturas e documentos</TabsTrigger>
           </TabsList>
           <TabsContent value="periodo" className="mt-5">
-            <FaturamentoPeriodoTab start={start} end={end} onPeriodChange={setPeriod} onClosed={() => setField("tab", "faturas")} />
+            {activeArea === "industrial" && !requestedClientId && <div className="mb-4"><IndustrialClosingAlert pdv /></div>}
+            <FaturamentoPeriodoTab key={requestedClientId ?? activeArea} start={start} end={end} requestedClientId={requestedClientId}
+              onClearClient={() => clearFilter("cliente")} onPeriodChange={setPeriod} onClosed={() => setField("tab", "faturas")} />
           </TabsContent>
           <TabsContent value="faturas" className="mt-5">
-            <FaturasPeriodoTab start={start} end={end} />
+            <FaturasPeriodoTab key={requestedInvoiceId ? `${activeTenant.id}:${activeArea}:${requestedInvoiceId}` : "period-invoices"}
+              start={start} end={end} requestedInvoiceId={requestedInvoiceId} onClearInvoice={() => clearFilter("fatura")} />
           </TabsContent>
         </Tabs>
       </div>

@@ -117,6 +117,7 @@ export const APP_ROUTES = [
     requiredModules: ["configuracoes"],
     adminOnly: true,
     label: "Registro de auditoria",
+    showInNavigation: false,
     navigationGroup: "central-admin",
   },
   {

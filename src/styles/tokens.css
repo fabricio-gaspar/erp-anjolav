@@ -1,0 +1,31 @@
+:root {
+  /* Tintas para superfícies fixas da marca, inclusive dentro de portais. */
+  --on-navy: #f8fbff;
+  --on-navy-muted: #ceddea;
+  --on-navy-focus: #9ed9ff;
+  --on-navy-success: #b6f5d7;
+  --on-navy-error: #fecdd3;
+  --navy-deep: #081b31;
+  --navy-panel: #1b344f;
+  --navy-line-rgb: 168 211 240;
+  --white-rgb: 255 255 255;
+  --shadow-rgb: 15 23 42;
+  --payment-confirm: #216c4b;
+  --tile-blue: #1755cc;
+  --tile-blue-deep: #20438a;
+  --tile-teal: #06647b;
+  --positive-ink: hsl(153 72% 26%);
+  --negative-ink: hsl(356 66% 38%);
+  --info-ink: hsl(215 68% 36%);
+  --due-ink: hsl(30 82% 28%);
+  --due-paper: hsl(40 94% 94%);
+  --navy-divider: hsl(214 28% 65% / .3);
+}
+
+.dark {
+  --positive-ink: hsl(150 60% 73%);
+  --negative-ink: hsl(355 90% 81%);
+  --info-ink: hsl(211 89% 80%);
+  --due-ink: hsl(43 91% 77%);
+  --due-paper: hsl(34 42% 19%);
+}

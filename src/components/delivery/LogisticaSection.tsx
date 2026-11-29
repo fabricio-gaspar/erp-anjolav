@@ -55,7 +55,7 @@ function ChoiceCard({ active, icon, title, description, onClick }: {
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "flex min-h-20 items-center justify-between gap-3 rounded-xl border-2 p-3 text-left transition-all",
+        "flex min-h-20 items-center justify-between gap-3 rounded-xl border-2 p-3 text-left transition-colors",
         active ? "border-primary bg-primary/5" : "border-muted hover:border-muted-foreground/30",
       )}
     >

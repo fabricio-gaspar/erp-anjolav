@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { lazy, Suspense, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -20,7 +20,6 @@ import {
   CreditCard,
   Loader2,
   FileText,
-  Info,
   AlertTriangle,
   Maximize,
   Minimize,
@@ -34,7 +33,6 @@ import {
   IdCard,
   Pencil,
   Printer,
-  Package,
   PackageCheck,
   ClipboardList,
   Boxes,
@@ -45,12 +43,9 @@ import {
   Smartphone,
   CircleCheck,
   ArrowLeft,
+  ArrowDown,
   Save,
-  Calculator,
   MessageSquare,
-  Wifi,
-  WifiOff,
-  CircleAlert,
   PanelLeftClose,
   PanelLeftOpen,
   Wrench,
@@ -61,7 +56,8 @@ import { cn } from "@/lib/utils";
 import { clientClassificationMatchesArea } from "@/lib/operations";
 import { useProdutos, Produto } from "@/hooks/useProdutos";
 import { usePrecosEspeciais } from "@/hooks/useProdutos";
-import { useClientes, useConfiguracaoPagamentoCliente, useEnderecoCliente } from "@/hooks/useClientes";
+import { useBuscaClientesPdv } from "@/hooks/useBuscaClientesPdv";
+import { useClienteById, useConfiguracaoPagamentoCliente, useEnderecoCliente } from "@/hooks/useClientes";
 import { useCaixaAberto } from "@/hooks/useCaixa";
 import { ItemDetalhesModal } from "@/components/caixa/ItemDetalhesModal";
 import { PagamentoModal, type DadosPagamento, type PdvPaymentMethod } from "@/components/caixa/PagamentoModal";
@@ -70,14 +66,10 @@ import { AbrirCaixaModal } from "@/components/caixa/AbrirCaixaModal";
 import { FecharCaixaModal } from "@/components/caixa/FecharCaixaModal";
 import { SangriaModal } from "@/components/caixa/SangriaModal";
 import { SuprimentoModal } from "@/components/caixa/SuprimentoModal";
-import { ConsultarOSModal } from "@/components/caixa/ConsultarOSModal";
-import { ConsultarOrcamentosPdvModal } from "@/components/caixa/ConsultarOrcamentosPdvModal";
 import { ReceberPagamentoModal } from "@/components/caixa/ReceberPagamentoModal";
 import { ListaDoDiaModal } from "@/components/caixa/ListaDoDiaModal";
 import { DisponibilizacaoDoDiaModal } from "@/components/caixa/DisponibilizacaoDoDiaModal";
 import { PdvFulfillmentPanel, type PdvFulfillmentSettings } from "@/components/caixa/PdvFulfillmentPanel";
-import { CadastroCompletoClientePdvModal } from "@/components/caixa/CadastroCompletoClientePdvModal";
-import { PdvWhatsAppDeviceModal } from "@/components/caixa/PdvWhatsAppDeviceModal";
 import { CreditoClienteModal } from "@/components/caixa/CreditoClienteModal";
 import { useSavePdvQuote } from "@/hooks/usePdvQuotes";
 
@@ -201,6 +193,13 @@ interface PdvPaymentSelection {
   formaPagamento: PdvPaymentMethod | null;
 }
 
+const PDV_PAYMENT_OPTIONS = [
+  { label: "Dinheiro", method: "DINHEIRO", icon: Banknote },
+  { label: "PIX", method: "PIX", icon: Smartphone },
+  { label: "Cartão", method: "CARTAO_DEBITO", icon: CreditCard },
+  { label: "Posterior", method: null, icon: CalendarRange },
+] as const;
+
 interface PdvAttendanceDraft {
   searchTerm: string;
   clientSearch: string;
@@ -317,6 +316,11 @@ const createInitialFulfillment = (mode: PdvServiceMode = "rol"): PdvFulfillmentS
 });
 
 // Remount the sale and its dialogs whenever the security context changes.
+const ConsultarOSModal = lazy(() => import("@/components/caixa/ConsultarOSModal").then(module => ({ default: module.ConsultarOSModal })));
+const ConsultarOrcamentosPdvModal = lazy(() => import("@/components/caixa/ConsultarOrcamentosPdvModal").then(module => ({ default: module.ConsultarOrcamentosPdvModal })));
+const CadastroCompletoClientePdvModal = lazy(() => import("@/components/caixa/CadastroCompletoClientePdvModal").then(module => ({ default: module.CadastroCompletoClientePdvModal })));
+const PdvWhatsAppDeviceModal = lazy(() => import("@/components/caixa/PdvWhatsAppDeviceModal").then(module => ({ default: module.PdvWhatsAppDeviceModal })));
+
 const CaixaPDV = ({ mode = "rol" }: { mode?: PdvServiceMode }) => {
   const { activeArea } = useWorkspace();
   const { activeTenant, user } = useAuth();
@@ -345,22 +349,18 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   const { setOperationSwitchLocked } = useOperationalContext();
   const { canAccessRoute } = useNavigationAccess();
   const { allowed: canOperateCaixa } = usePermissaoModulo("caixa");
+  const { allowed: canSeeCashCustomerReport } = usePermissaoModulo(["caixa", "faturamento", "relatorios"]);
   const { allowed: canManageOrders } = usePermissaoModulo("ordens");
   const canUseLoyalty = canOperateCaixa;
   const { allowed: canManageCommercialTerms } = usePermissaoModulo("alterar_condicoes_comerciais");
   const canManageContracts = canAccessRoute("/" + area + "/clientes");
   const canCreateClient = canAccessRoute("/" + area + "/clientes");
   const canCreateSale = canAccessRoute("/" + area + "/caixa");
+  const canUseAvailability = canOperateCaixa || canManageOrders || canAccessRoute(`/${area}/producao`);
   const canViewDayList = area === "residencial" && canAccessRoute("/residencial/agenda");
   const { produtos, isLoading: isLoadingProdutos, isError: productsError, refetch: refetchProducts } = useProdutos({
     enabled: offlineRuntime.isOperationalOnline,
   });
-  const {
-    clientes,
-    isLoading: isLoadingClientes,
-    isError: clientsError,
-    refetch: refetchClients,
-  } = useClientes({ enabled: offlineRuntime.isOperationalOnline });
   const { data: caixaAberto, isLoading: isLoadingCaixa } = useCaixaAberto(
     canOperateCaixa && offlineRuntime.isOperationalOnline,
   );
@@ -397,7 +397,9 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   const applyCustomerCredit = useApplyPdvCustomerCredit();
   const { printROL, printEtiqueta, printROLDisponibilidade } = usePrintOS();
   
+  const checkoutActionRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const changeClientRef = useRef<HTMLButtonElement>(null);
   const clientSearchRef = useRef<HTMLInputElement>(null);
   const barcodeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const barcodeBufferRef = useRef("");
@@ -455,6 +457,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   const whatsappShortcutHandledRef = useRef(false);
   const [showSuprimentoModal, setShowSuprimentoModal] = useState(false);
   const [showConsultarOSModal, setShowConsultarOSModal] = useState(false);
+  const [lookupOrderNumber, setLookupOrderNumber] = useState("");
   const [showPdvQuotesModal, setShowPdvQuotesModal] = useState(false);
   const [pdvLookupMode, setPdvLookupMode] = useState<"consulta" | "posicao">("consulta");
   const [showReceberPagamentoModal, setShowReceberPagamentoModal] = useState(false);
@@ -520,8 +523,13 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   );
   // Session-only shortcut; never restore a customer from global browser storage.
   const [ultimoClienteId, setUltimoClienteId] = useState<string | null>(null);
-  const clientesFiltradosPorTipo = useMemo(() => clientes.filter(c => c.ativo && clientClassificationMatchesArea(c.classificacao, area)), [clientes, area]);
-  const selectedClient = useMemo(() => clientesFiltradosPorTipo.find(c => c.id === selectedClientId), [clientesFiltradosPorTipo, selectedClientId]);
+  const lookup = useBuscaClientesPdv(clientSearch, showClientList);
+  const linkClientId = new URLSearchParams(search).get("cliente");
+  const requestedId = selectedClientId || (!prefilledClientRef.current ? linkClientId : null);
+  const detail = useClienteById(requestedId, offlineRuntime.isOperationalOnline);
+  const record = offlineRuntime.isOperationalOnline ? detail.data : lookup.catalogoLocal?.find(c => c.id === requestedId);
+  const eligibleClient = record?.ativo && clientClassificationMatchesArea(record.classificacao, area) ? record : null;
+  const selectedClient = eligibleClient?.id === selectedClientId ? eligibleClient : null;
   const { endereco: enderecoCliente, isLoading: enderecoLoading, isError: enderecoError } = useEnderecoCliente(
     selectedClient?.id ?? null,
     offlineRuntime.isOperationalOnline,
@@ -565,8 +573,8 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     fulfillmentDraftDateKey,
     Boolean(selectedClient && showFulfillmentModal && offlineRuntime.isOperationalOnline),
   );
-  const catalogLoading = offlineRuntime.isOperationalOnline && (isLoadingProdutos || isLoadingClientes || pricesLoading || termsLoading);
-  const catalogError = offlineRuntime.isOperationalOnline && (pricesError || termsError || productsError || clientsError);
+  const catalogLoading = offlineRuntime.isOperationalOnline && (isLoadingProdutos || detail.isLoading || pricesLoading || termsLoading);
+  const catalogError = offlineRuntime.isOperationalOnline && (pricesError || termsError || productsError || detail.isError);
   const catalogReady = canCreateSale && !!selectedClient && !catalogLoading && !catalogError;
   const isFaturado = configuracaoPagamento?.condicao_pagamento === "faturado";
   const paymentTerms = parseCustomerPaymentTerms(configuracaoPagamento);
@@ -582,9 +590,10 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     const raw = quantityDrafts[getCartLineKey(item)];
     return raw !== undefined && (!/^\d+(?:[.,]\d+)?$/.test(raw) || !isValidQuantity(Number(raw.replace(",", ".")), item.unidade));
   });
-  const cartValid = catalogReady && cart.length > 0 && !invalidQuantity && cart.every(item =>
+  const itemWithPendingMeasure = cart.find(item => !hasValidMeterArea(item));
+  const measureBlockReason = itemWithPendingMeasure ? `Informe a medida de ${itemWithPendingMeasure.nome}.` : null;
+  const cartValid = catalogReady && cart.length > 0 && !invalidQuantity && !itemWithPendingMeasure && cart.every(item =>
     isValidQuantity(item.quantidade, item.unidade) && Number.isFinite(item.preco) && item.preco >= 0 &&
-    hasValidMeterArea(item) &&
     produtosAtivos.some(p => p.id === item.id && p.precoAplicado === item.preco && getUnidadeLabel(p.unidade) === item.unidade));
   const totalItems = cart.reduce((sum, item) => sum + item.quantidade, 0);
   const totalValue = cart.reduce((sum, item) => sum + getLineTotal(item), 0);
@@ -649,8 +658,8 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     const reasons: string[] = [];
     if (cart.length === 0) reasons.push("Adicione pelo menos um produto ou serviço.");
     if (invalidQuantity) reasons.push("Corrija as quantidades dos itens antes de continuar.");
-    if (cart.some((item) => !hasValidMeterArea(item))) reasons.push("Informe as medidas válidas dos produtos cobrados por área.");
-    if (cart.length > 0 && !cartValid && !invalidQuantity && cart.every((item) => hasValidMeterArea(item))) {
+    if (measureBlockReason) reasons.push(measureBlockReason);
+    if (cart.length > 0 && !cartValid && !invalidQuantity && !itemWithPendingMeasure) {
       reasons.push("Confira o preço e a unidade de cada item na tabela aplicada ao cliente.");
     }
 
@@ -664,6 +673,8 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     return reasons;
   })();
   const firstCheckoutBlockReason = checkoutBlockReasons[0] ?? null;
+  const canChoosePayment = catalogReady && cart.length > 0 && !isFaturado && !isProcessingVenda;
+  const canOpenCheckout = cartValid && !fulfillmentBlockReason && !isProcessingVenda;
 
   const filteredProdutos = useMemo(() => {
     const termo = searchTerm.trim();
@@ -684,22 +695,6 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
       normalizeSearchText(produto.codigo) === termo || normalizeSearchText(produto.nome) === termo
     ) ?? (filteredProdutos.length === 1 ? filteredProdutos[0] : null);
   }, [filteredProdutos, searchTerm]);
-
-  const filteredClientes = useMemo(() => {
-    const term = clientSearch.trim();
-    if (!term) return [];
-
-    return clientesFiltradosPorTipo
-      .filter(c => matchesSearch(term, c.nome_fantasia || c.razao_social, c.cpf_cnpj, c.telefone))
-      .sort((a, b) => {
-        const rankDifference = searchRank(term, a.nome_fantasia || a.razao_social, a.cpf_cnpj, a.telefone)
-          - searchRank(term, b.nome_fantasia || b.razao_social, b.cpf_cnpj, b.telefone);
-        const nameA = a.nome_fantasia || a.razao_social;
-        const nameB = b.nome_fantasia || b.razao_social;
-        return rankDifference || nameA.localeCompare(nameB, "pt-BR");
-      })
-      .slice(0, 10);
-  }, [clientesFiltradosPorTipo, clientSearch]);
 
   const focusClientSearch = useCallback(() => {
     setShowClientList(true);
@@ -916,6 +911,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   const selectClient = useCallback((clientId: string) => {
     if (clientId === selectedClientId) {
       setShowClientList(false);
+      requestAnimationFrame(() => changeClientRef.current?.focus());
       return;
     }
     requestDiscard({
@@ -926,13 +922,10 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   }, [applySelectedClient, requestDiscard, selectedClientId]);
 
   useEffect(() => {
-    if (prefilledClientRef.current || clientesFiltradosPorTipo.length === 0) return;
-    const requestedClient = new URLSearchParams(search).get("cliente");
+    if (prefilledClientRef.current || !linkClientId || selectedClientId || eligibleClient?.id !== linkClientId) return;
     prefilledClientRef.current = true;
-    if (requestedClient && clientesFiltradosPorTipo.some((client) => client.id === requestedClient)) {
-      selectClient(requestedClient);
-    }
-  }, [clientesFiltradosPorTipo, search, selectClient]);
+    selectClient(linkClientId);
+  }, [linkClientId, selectedClientId, eligibleClient?.id, selectClient]);
 
   useEffect(() => {
     if (!catalogReady) return;
@@ -978,6 +971,12 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     saleIdempotencyRef.current ??= createPdvIdempotencyKey("sale");
     setShowPagamentoModal(true);
   }, [catalogReady, cartValid, cart.length, selectedClientId, osRecemCriada, fulfillmentBlockReason, firstCheckoutBlockReason]);
+
+  const selectPayment = (method: PdvPaymentMethod | null) => {
+    setPaymentAdjustmentOnly(false);
+    setPaymentShortcut({ pagoAgora: method !== null, formaPagamento: method });
+    if (canOpenCheckout) handleOpenPagamento();
+  };
 
   const handleApplyDiscount = useCallback((discountAmount: number) => {
     setAppliedDiscount(discountAmount);
@@ -1129,7 +1128,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
           unit: item.unidade,
           unitPrice: item.preco,
           subtotal: getLineTotal(item),
-          details: formatRolItemDetails(saleRequest.items[index]),
+          details: [formatRolItemDetails(saleRequest.items[index]), !item.operacao && "Operação: Não informada"].filter(Boolean).join("\n") || null,
         })),
       };
       pendingOfflineRequest = saleRequest;
@@ -1343,13 +1342,13 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
 
   // Usar último cliente
   const selectLastClient = useCallback(() => {
-    if (ultimoClienteId && clientesFiltradosPorTipo.some(c => c.id === ultimoClienteId)) {
+    if (ultimoClienteId) {
       selectClient(ultimoClienteId);
       toast.success("Último cliente selecionado");
     } else {
       toast.info("Nenhum cliente anterior disponível");
     }
-  }, [ultimoClienteId, selectClient, clientesFiltradosPorTipo]);
+  }, [ultimoClienteId, selectClient]);
 
   // Keyboard shortcuts
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -1371,18 +1370,24 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     // F3 - Busca de produtos, conforme a ajuda de atalhos.
     if (e.key === "F3") {
       e.preventDefault();
-      if (searchInputRef.current?.disabled) toast.info("Selecione um cliente e aguarde a tabela de preços para buscar produtos.");
+      if (!searchInputRef.current || searchInputRef.current.disabled) toast.info("Selecione um cliente e aguarde a tabela de preços para buscar produtos.");
       else searchInputRef.current?.focus();
     }
-    // F4 - Pagamento
+    // F4 aciona o fechamento disponível para o tipo de atendimento.
     if (e.key === "F4") {
       e.preventDefault();
-      handleOpenPagamento();
+      if (checkoutActionRef.current?.disabled) {
+        if (firstCheckoutBlockReason) toast.info(firstCheckoutBlockReason);
+      } else {
+        checkoutActionRef.current?.click();
+      }
     }
     // F5 - Imprimir ROL recém-finalizada
     if (e.key === "F5") {
       e.preventDefault();
-      if (osRecemCriada) {
+      if (offlineReceipt) {
+        void printOfflinePdvReceipt(offlineReceipt);
+      } else if (osRecemCriada) {
         void printROL(osRecemCriada.id);
       } else {
         toast.info("Finalize o atendimento antes de imprimir a ROL.");
@@ -1450,9 +1455,10 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
     canReceivePayments,
     cart,
     focusClientSearch,
-    handleOpenPagamento,
+    firstCheckoutBlockReason,
     requestClearSale,
     osRecemCriada,
+    offlineReceipt,
     printROL,
     selectLastClient,
     showAjudaAtalhos,
@@ -1507,7 +1513,6 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   }, []);
 
   const handleDarBaixa = useCallback(async (ordem: OrdemServicoConsulta) => {
-    if (!window.confirm(`Confirmar baixa do ROL ${ordem.numero}? Esta ação registra a entrega/retirada do cliente.`)) return;
     try {
       const { error } = await supabase.rpc("dar_baixa_rol_pdv", { _ordem_servico_id: ordem.id });
       if (error) throw error;
@@ -1516,10 +1521,15 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         queryClient.invalidateQueries({ queryKey: ["ordens_servico"] }),
         queryClient.invalidateQueries({ queryKey: ["order-directory"] }),
         queryClient.invalidateQueries({ queryKey: ["vendas-do-dia"] }),
+        queryClient.invalidateQueries({ queryKey: ["itens-disponibilizacao-dia"] }),
+        queryClient.invalidateQueries({ queryKey: ["pdv-storage-occupancy"] }),
+        queryClient.invalidateQueries({ queryKey: ["lista-dia-rols"] }),
+        queryClient.invalidateQueries({ queryKey: ["delivery-rols-in-progress"] }),
+        queryClient.invalidateQueries({ queryKey: ["agenda_entregas"] }),
       ]);
       toast.success(`ROL ${ordem.numero} baixado com sucesso.`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível dar baixa no ROL.");
+      toast.error(error && typeof error === "object" && "message" in error ? String(error.message) : "Não foi possível dar baixa no ROL.");
     }
   }, [queryClient]);
 
@@ -1570,6 +1580,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
       ? "Balcão / PDV — Novo orçamento"
       : "Balcão / PDV — Novo ROL";
   const serviceLabel = mode === "delivery" ? "Delivery" : mode === "orcamento" ? "orçamento" : "ROL";
+  const NotesContainer = mode === "rol" ? "div" : "details";
   const selectorPath = area === "industrial" ? "/pdv/industrial" : "/pdv/domestico";
   const panelPath = area === "industrial" ? "/pdv/painel/industrial" : "/pdv/painel/domestico";
   const quickModuleOptions: PdvShortcutModule[] = [
@@ -1642,7 +1653,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
   };
 
   return (
-    <PdvLayout variant="front" operation={area} title={workbenchTitle} subtitle={`Atendimento ${areaLabel}`}>
+    <PdvLayout variant="front" showDirectorySearch={false} operation={area} title={workbenchTitle} subtitle={`Atendimento ${areaLabel}`}>
 
       <div className={cn("pdv-cashier-page pdv-roll-workbench", `pdv-roll-workbench--${mode}`)} data-testid="pdv-cashier-reference">
         <div className="pdv-roll-heading pdv-page-heading">
@@ -1661,7 +1672,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         <div className={cn("pdv-workbench-layout", sidebarCollapsed && "is-collapsed")}>
           <aside className="pdv-tools-sidebar" aria-label="Atalhos do Balcão / PDV">
             <div className="pdv-tools-sidebar__header">
-              {!sidebarCollapsed && <span>Atalhos do atendimento</span>}
+              <span className="pdv-tools-label">Atalhos do balcão</span>
               <Button
                 type="button"
                 variant="ghost"
@@ -1669,13 +1680,14 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
                 className="pdv-sidebar-toggle"
                 aria-label={sidebarCollapsed ? "Expandir menu de atalhos" : "Recolher menu de atalhos"}
                 aria-expanded={!sidebarCollapsed}
+                aria-controls="pdv-tools-nav"
                 title={sidebarCollapsed ? "Expandir menu" : "Recolher menu"}
                 onClick={() => setSidebarPreference({ key: sidebarPreferenceKey, collapsed: !sidebarCollapsed })}
               >
                 {sidebarCollapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
               </Button>
             </div>
-            <nav className="pdv-tools-sidebar__nav">
+            <nav id="pdv-tools-nav" className="pdv-tools-sidebar__nav">
               {quickModuleOptions.some((module) => module.id === "clientes") && (
                 <section className="pdv-tools-group" aria-label="Cadastros">
                   <h2><UserRound aria-hidden="true" /><span>Cadastros</span></h2>
@@ -1687,13 +1699,16 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
                 <button type="button" className="pdv-sidebar-link" aria-label="Consultar ROLs" title="Consultar ROLs" onClick={() => openOrderLookup()}><ClipboardList aria-hidden="true" /><span>Consultar ROLs</span></button>
                 <button type="button" className="pdv-sidebar-link" aria-label="Orçamentos" title="Orçamentos" onClick={() => setShowPdvQuotesModal(true)}><FileText aria-hidden="true" /><span>Orçamentos</span></button>
                 {quickModuleOptions.filter((module) => module.id === "relatorios").map(renderSidebarModule)}
-                {canViewDayList && <button type="button" className="pdv-sidebar-link" aria-label="Lista do dia" title="Lista do dia" onClick={() => setShowListaDia(true)}><CalendarDays aria-hidden="true" /><span>Lista do dia</span></button>}
+                {canSeeCashCustomerReport && !quickModuleOptions.some(module => module.id === "relatorios") &&
+                  renderSidebarModule({ id: "caixa-por-cliente", title: "Caixa por cliente", icon: BarChart3,
+                    permissionPath: `/${area}/caixa`, path: `${selectorPath}/relatorios/caixa-por-cliente` })}
+                {canViewDayList && !quickModuleOptions.some((module) => module.id === "relatorios") && <button type="button" className="pdv-sidebar-link" aria-label="Lista do dia" title="Lista do dia" onClick={() => setShowListaDia(true)}><CalendarDays aria-hidden="true" /><span>Lista do dia</span></button>}
               </section>
 
               <section className="pdv-tools-group" aria-label="Operação">
                 <h2><Wrench aria-hidden="true" /><span>Operação</span></h2>
                 {quickModuleOptions.filter((module) => module.id === "producao").map(renderSidebarModule)}
-                <button type="button" className="pdv-sidebar-link" aria-label="Disponibilização" title="Disponibilização" disabled={!canViewDayList} onClick={() => setShowDisponibilizacaoDia(true)}><PackageCheck aria-hidden="true" /><span>Disponibilização</span></button>
+                <button type="button" className="pdv-sidebar-link" aria-label="Disponibilização" title="Disponibilização" disabled={!canUseAvailability} onClick={() => setShowDisponibilizacaoDia(true)}><PackageCheck aria-hidden="true" /><span>Disponibilização</span></button>
                 {quickModuleOptions.filter((module) => module.id === "delivery").map(renderSidebarModule)}
                 {quickModuleOptions.filter((module) => ["catalogo", "estoque"].includes(module.id)).map(renderSidebarModule)}
               </section>
@@ -1719,576 +1734,525 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
           </aside>
 
           <div className="pdv-workbench-content" role="region" aria-label="Atendimento em andamento">
-        <div className="pdv-cashier-grid">
-          <section className="pdv-primary-column" aria-label="Etapas de entrada do pedido">
-            <section className="pdv-reference-card pdv-customer-card" aria-labelledby="pdv-client-title">
-              <div className="pdv-card-title-row">
-                <div className="pdv-card-title">
-                  <span className="pdv-step-number" aria-hidden="true">1</span>
-                  <h2 id="pdv-client-title">Cliente</h2>
-                </div>
-                {canCreateClient && !selectedClient && (
-                  <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs" aria-label="Cadastrar cliente" onClick={() => setShowFullClientModal(true)}>
-                    <UserPlus className="h-3.5 w-3.5" /> Cadastrar
-                  </Button>
-                )}
-              </div>
-
-              <div className="pdv-customer-search">
-                <Search className="h-4 w-4" />
-                <Input
-                  id="pdv-client-search"
-                  ref={clientSearchRef}
-                  placeholder="Buscar por nome, telefone ou CPF..."
-                  value={clientSearch}
-                  onChange={(event) => {
-                    setClientSearch(event.target.value);
-                    setShowClientList(true);
-                  }}
-                  onFocus={() => setShowClientList(true)}
-                  skipUppercase
-                  className="pl-10 text-sm"
-                />
-                {showClientList && (
-                  <div className="pdv-customer-result-list">
-                    {!clientSearch.trim() ? (
-                      <p className="p-3 text-center text-sm text-muted-foreground">Digite a primeira letra para buscar um cliente.</p>
-                    ) : isLoadingClientes ? (
-                      <p className="p-3 text-center text-sm text-muted-foreground">Carregando clientes…</p>
-                    ) : clientsError && offlineRuntime.isOperationalOnline ? (
-                      <div className="space-y-2 p-3 text-center text-sm text-destructive">
-                        <p>Não foi possível carregar os clientes.</p>
-                        <Button type="button" size="sm" variant="outline" onClick={() => void refetchClients()}>Tentar novamente</Button>
-                      </div>
-                    ) : !offlineRuntime.isOperationalOnline && clientes.length === 0 ? (
-                      <p className="p-3 text-center text-sm text-muted-foreground">Sem conexão e sem clientes disponíveis neste dispositivo. Reconecte o PDV e atualize os dados locais.</p>
-                    ) : filteredClientes.length === 0 ? (
-                      <div className="space-y-2 p-3 text-center text-sm text-muted-foreground">
-                        <p>Cliente não encontrado nesta operação.</p>
-                        {canCreateClient && <Button type="button" size="sm" onClick={() => setShowFullClientModal(true)}><UserPlus className="mr-2 h-4 w-4" />Cadastrar novo cliente</Button>}
-                      </div>
-                    ) : (
-                      filteredClientes.map((cliente) => (
-                        <button key={cliente.id} type="button" onClick={() => selectClient(cliente.id)}>
-                          <span className="min-w-0">
-                            <span className="block truncate text-sm font-semibold">{cliente.nome_fantasia || cliente.razao_social}</span>
-                            <span className="block truncate text-[11px] text-muted-foreground">{cliente.cpf_cnpj || "Sem documento"} · {cliente.telefone || "Sem telefone"}</span>
-                          </span>
-                        </button>
-                      ))
+            <a className="pdv-checkout-jump" href="#pdv-fechamento">
+              Ir ao fechamento <span>{formatCurrency(mode === "orcamento" ? totalValue : totalAfterDiscount)} <ArrowDown aria-hidden="true" /></span>
+            </a>
+            <div className="pdv-cashier-grid">
+              <div className="pdv-primary-column">
+                <section className="pdv-reference-card pdv-customer-card" aria-labelledby="pdv-client-title">
+                  <div className="pdv-card-title-row">
+                    <div className="pdv-card-title">
+                      <UserRound aria-hidden="true" className="pdv-section-icon" />
+                      <h2 id="pdv-client-title">Cliente</h2>
+                    </div>
+                    {selectedClient && (
+                      <Button type="button" variant="outline" size="sm" ref={changeClientRef} onClick={focusClientSearch}>Trocar cliente <kbd>F2</kbd></Button>
                     )}
-                  </div>
-                )}
-              </div>
-
-              {selectedClient ? (
-                <div className="pdv-customer-selected">
-                  <div className="pdv-customer-selected-main">
-                    <div className="pdv-customer-selected-top">
-                      <span className="pdv-customer-avatar"><UserRound className="h-5 w-5" /></span>
-                      <div className="min-w-0 flex-1">
-                        <p className="pdv-customer-name">
-                          {selectedClient.nome_fantasia || selectedClient.razao_social}
-                          <span className="pdv-customer-badge">Cliente</span>
-                          <span className="pdv-customer-price-badge" title="Tabela de preço configurada para este cliente">
-                            Tabela: {CLIENT_PRICE_MODE_LABELS[normalizeClientPriceMode(selectedClient.tabela_preco_tipo)]}
-                          </span>
-                        </p>
-                        {canUseLoyalty && isLoadingCustomerLoyalty ? (
-                          <p className="pdv-customer-loyalty text-muted-foreground">Consultando pontos…</p>
-                        ) : canUseLoyalty && customerLoyalty?.programaAtivo ? (
-                          <p className="pdv-customer-loyalty text-success">{customerLoyalty.saldoPontos} pontos · {formatCurrency(customerLoyalty.valorSaldo)}</p>
-                        ) : null}
-                      </div>
-                      <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-destructive" onClick={clearClient} aria-label="Remover cliente" title="Trocar cliente">
-                        <X className="h-4 w-4" />
+                    {canCreateClient && !selectedClient && (
+                      <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs" aria-label="Cadastrar cliente" onClick={() => setShowFullClientModal(true)}>
+                        <UserPlus className="h-3.5 w-3.5" /> Cadastrar
                       </Button>
-                    </div>
-                    <div className="pdv-customer-meta">
-                      {selectedClient.telefone && <span><Phone className="h-3.5 w-3.5" /><span>{selectedClient.telefone}</span></span>}
-                      {selectedClient.cpf_cnpj && <span><IdCard className="h-3.5 w-3.5" /><span>{selectedClient.cpf_cnpj}</span></span>}
-                      {selectedClient.email && <span><Mail className="h-3.5 w-3.5" /><span>{selectedClient.email}</span></span>}
-                    </div>
-                    {area === "industrial" && !termsLoading && !termsError && !paymentTerms.conditionConfigured && (
-                      <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
-                        Condição de pagamento não configurada: este ROL usará pagamento na retirada e não seguirá para faturamento. Para faturar, configure a condição no cadastro do cliente antes de finalizar.
-                      </p>
                     )}
                   </div>
-                </div>
-              ) : null}
-            </section>
 
-          <section className="pdv-center-column">
-            <section className="pdv-items-card overflow-hidden" aria-labelledby="pdv-items-title">
-              <div className="pdv-items-header">
-                <div className="pdv-items-title">
-                  <span className="pdv-step-number" aria-hidden="true">4</span>
-                  <div className="pdv-items-title-copy">
-                    <h2 id="pdv-items-title">Itens do atendimento</h2>
-                    <p>Adicione produtos e serviços da lavanderia.</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="pdv-items-stats">{cart.length} {cart.length === 1 ? "item adicionado" : "itens adicionados"}</span>
-                  <Button type="button" variant="outline" size="sm" className="pdv-clear-button hidden gap-1.5 sm:inline-flex" onClick={requestClearSale}>
-                    <Trash2 className="h-3.5 w-3.5" /> Limpar itens
-                  </Button>
-                </div>
-              </div>
-
-              <div className="pdv-product-entry">
-                <div className="pdv-product-search">
-                  <Search className="h-4 w-4" />
-                  <Input
-                    id="pdv-product-search"
-                    ref={searchInputRef}
-                    disabled={!selectedClient || catalogLoading || catalogError}
-                    placeholder={!selectedClient ? "Selecione primeiro o cliente" : catalogLoading ? "Carregando tabela de preços..." : catalogError ? "Tabela indisponível" : "Buscar produto ou serviço (ex.: camisa, calça, lençol...)"}
-                    value={searchTerm}
-                    onChange={(event) => {
-                      setSearchTerm(event.target.value);
-                      setShowProductList(true);
-                    }}
-                    onFocus={() => setShowProductList(true)}
-                    skipUppercase
-                  />
-                  {showProductList && (
-                    <div className="pdv-product-result-list">
-                      {!searchTerm.trim() ? (
-                        <p className="p-3 text-center text-sm text-muted-foreground">Digite a primeira letra para buscar um produto ou serviço.</p>
-                      ) : isLoadingProdutos ? (
-                        <div className="flex items-center justify-center gap-2 p-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando produtos…</div>
-                      ) : filteredProdutos.length === 0 ? (
-                        <p className="p-3 text-center text-sm text-muted-foreground">Nenhum produto ou serviço encontrado.</p>
-                      ) : (
-                        filteredProdutos.map((produto) => {
-                          const preco = getPrecoForProduto(produto);
-                          return (
-                            <button key={produto.id} type="button" disabled={!catalogReady} onClick={() => addToCart(produto)}>
-                              <span className="min-w-0">
-                                <span className="block truncate text-sm font-semibold">{produto.nome}</span>
-                                <span className="block text-[11px] text-muted-foreground">{produto.codigo || "Sem código"}</span>
-                              </span>
-                              <span className="shrink-0 text-right text-sm font-bold text-success">
-                                {formatCurrency(preco)}
-                                <span className="block text-[10px] font-medium text-muted-foreground">por {getPriceUnitLabel(getUnidadeLabel(produto.unidade))}</span>
-                              </span>
-                            </button>
-                          );
-                        })
+                  {(!selectedClient || showClientList) && (
+                    <div
+                      className="pdv-customer-search"
+                      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setShowClientList(false); }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          if (selectedClient) changeClientRef.current?.focus();
+                          else clientSearchRef.current?.focus();
+                          setShowClientList(false);
+                        }
+                      }}
+                    >
+                      <Search className="h-4 w-4" />
+                      <Input
+                        aria-label="Buscar cliente por nome, telefone ou CPF"
+                        id="pdv-client-search"
+                        ref={clientSearchRef}
+                        placeholder="Buscar por nome, telefone ou CPF..."
+                        value={clientSearch}
+                        onChange={(event) => {
+                          setClientSearch(event.target.value);
+                          setShowClientList(true);
+                        }}
+                        onFocus={() => setShowClientList(true)}
+                        skipUppercase
+                        className="pl-10 text-sm"
+                      />
+                      {showClientList && (
+                        <div className="pdv-customer-result-list">
+                          {!clientSearch.trim() ? (
+                            <p className="p-3 text-center text-sm text-muted-foreground">Digite a primeira letra para buscar um cliente.</p>
+                          ) : lookup.isLoading ? (
+                            <p className="p-3 text-center text-sm text-muted-foreground">Carregando clientes…</p>
+                          ) : lookup.isError ? (
+                            <div className="space-y-2 p-3 text-center text-sm text-destructive">
+                              <p>Não foi possível carregar os clientes.</p>
+                              <Button type="button" size="sm" variant="outline" onClick={() => void lookup.refetch()}>Tentar novamente</Button>
+                            </div>
+                          ) : !offlineRuntime.isOperationalOnline && !lookup.catalogoLocal?.length ? (
+                            <p className="p-3 text-center text-sm text-muted-foreground">Sem conexão e sem clientes disponíveis neste dispositivo. Reconecte o PDV e atualize os dados locais.</p>
+                          ) : lookup.clientes.length === 0 ? (
+                            <div className="space-y-2 p-3 text-center text-sm text-muted-foreground">
+                              <p>Cliente não encontrado nesta operação.</p>
+                              {canCreateClient && <Button type="button" size="sm" onClick={() => setShowFullClientModal(true)}><UserPlus className="mr-2 h-4 w-4" />Cadastrar novo cliente</Button>}
+                            </div>
+                          ) : (
+                            lookup.clientes.map((cliente) => (
+                              <button key={cliente.id} type="button" onClick={() => selectClient(cliente.id)}>
+                                <span className="min-w-0">
+                                  <span className="block truncate text-sm font-semibold">{cliente.nome_fantasia || cliente.razao_social}</span>
+                                  <span className="block truncate text-[11px] text-muted-foreground">{cliente.cpf_cnpj || "Sem documento"} · {cliente.telefone || "Sem telefone"}</span>
+                                </span>
+                              </button>
+                            ))
+                          )}
+                          {canCreateClient && clientSearch.trim() && (
+                            <button type="button" className="text-xs font-semibold text-primary" onClick={() => navigate(`${selectorPath}/clientes?q=${encodeURIComponent(clientSearch.trim())}`, {
+                              state: { pdvReturnTo: `${location.pathname}${location.search}`, pdvBackgroundLocation: location },
+                            })}>Pesquisar no cadastro de clientes</button>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
-                </div>
 
-                <div className="pdv-product-quantity-field">
-                  <span>{currentItem && isMeterUnit(currentItem.unidade) ? "Área calculada" : currentItem ? getQuantityInputLabel(currentItem.unidade) : "Quantidade"}</span>
-                  {currentItem && isMeterUnit(currentItem.unidade) ? (
-                    <div className="flex min-h-10 items-center rounded-md border bg-muted/30 px-3 text-sm font-semibold">
-                      {currentItem.metragem_m2 ? `${formatSquareMetres(currentItem.metragem_m2)} m²` : "Informe as medidas no item"}
-                    </div>
-                  ) : (
-                    <div className="pdv-product-quantity">
-                      <button type="button" disabled={!currentItem} onClick={() => currentItem && updateQuantity(getCartLineKey(currentItem), -1)} aria-label="Diminuir quantidade do item atual"><Minus className="h-4 w-4" /></button>
-                      <Input aria-label="Quantidade do item atual" inputMode="decimal" disabled={!currentItem} value={currentItem ? quantityDrafts[getCartLineKey(currentItem)] ?? String(currentItem.quantidade) : "1"} onChange={(event) => currentItem && editQuantity(currentItem, event.target.value)} />
-                      <button type="button" disabled={!currentItem || !catalogReady} onClick={() => currentItem && updateQuantity(getCartLineKey(currentItem), 1)} aria-label="Aumentar quantidade do item atual"><Plus className="h-4 w-4" /></button>
-                    </div>
-                  )}
-                </div>
-
-                <Button type="button" className="pdv-add-button gap-2" disabled={!catalogReady} onClick={handleAddCurrentProduct}>
-                  <ShoppingCart className="h-4 w-4" /> Adicionar
-                </Button>
-
-                {(catalogError || (selectedClient && catalogLoading) || invalidQuantity) && (
-                  <div className="col-span-3 rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
-                    {catalogError ? <>Não foi possível carregar clientes, tabela ou condição de pagamento. <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={() => { void refetchPrices(); void refetchTerms(); void refetchProducts(); void refetchClients(); }}>Tentar novamente</Button></> : invalidQuantity ? "Quantidade deve ser maior que zero e até 999. Peças exigem valores inteiros." : "Carregando tabela e condição de pagamento…"}
-                  </div>
-                )}
-              </div>
-
-              <div className="pdv-items-content" role="region" aria-label="Lista de itens do atendimento" tabIndex={0}>
-                <div className="pdv-mobile-cart" data-testid="pdv-mobile-cart">
-                  {cart.length === 0 ? (
-                    <div className="pdv-items-empty">
-                      <ShoppingCart className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                      <p className="font-medium">Nenhum item lançado</p>
-                      <p className="mt-1 text-xs">Os itens adicionados aparecerão aqui.</p>
-                    </div>
-                  ) : cart.map((item, index) => (
-                    <article key={getCartLineKey(item)} className={cn("rounded-lg border p-3", item.avarias && "border-warning/40 bg-warning/5")}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-muted-foreground">ITEM {index + 1}</p>
-                          <p className="truncate font-black">{item.nome}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{formatCurrency(item.preco)} por {getPriceUnitLabel(item.unidade)}</p>
-                        </div>
-                        <p className="shrink-0 text-lg font-black text-success">{formatCurrency(getLineTotal(item))}</p>
-                      </div>
-                      <div className="mt-3 flex items-center justify-between gap-2">
-                        {isMeterUnit(item.unidade) ? (
-                          <div className="text-sm font-semibold">
-                            {item.metragem_m2 ? `${formatSquareMetres(item.metragem_m2)} m²` : <span className="text-destructive">Medidas pendentes</span>}
-                            {item.largura_m && item.comprimento_m && <span className="ml-2 text-xs font-normal text-muted-foreground">{formatMetres(item.largura_m)} × {formatMetres(item.comprimento_m)} m</span>}
+                  {selectedClient ? (
+                    <div className="pdv-customer-selected">
+                      <div className="pdv-customer-selected-main">
+                        <div className="pdv-customer-selected-top">
+                          <span className="pdv-customer-avatar"><UserRound className="h-5 w-5" /></span>
+                          <div className="min-w-0 flex-1">
+                            <p className="pdv-customer-name">
+                              {selectedClient.nome_fantasia || selectedClient.razao_social}
+                              <span className="pdv-customer-price-badge" title="Tabela de preço configurada para este cliente">
+                                Tabela: {CLIENT_PRICE_MODE_LABELS[normalizeClientPriceMode(selectedClient.tabela_preco_tipo)]}
+                              </span>
+                            </p>
+                            {canUseLoyalty && isLoadingCustomerLoyalty ? (
+                              <p className="pdv-customer-loyalty text-muted-foreground">Consultando pontos…</p>
+                            ) : canUseLoyalty && customerLoyalty?.programaAtivo ? (
+                              <p className="pdv-customer-loyalty text-success">{customerLoyalty.saldoPontos} pontos · {formatCurrency(customerLoyalty.valorSaldo)}</p>
+                            ) : null}
                           </div>
-                        ) : (
-                          <div className="pdv-table-quantity">
-                            <button type="button" onClick={() => updateQuantity(getCartLineKey(item), -1)} aria-label={`Diminuir ${item.nome}`}><Minus className="h-3.5 w-3.5" /></button>
-                            <Input aria-label={`${getQuantityInputLabel(item.unidade)} de ${item.nome}`} inputMode={item.unidade === "Kg" ? "decimal" : "numeric"} value={quantityDrafts[getCartLineKey(item)] ?? String(item.quantidade)} onChange={(event) => editQuantity(item, event.target.value)} />
-                            <button type="button" onClick={() => updateQuantity(getCartLineKey(item), 1)} aria-label={`Aumentar ${item.nome}`}><Plus className="h-3.5 w-3.5" /></button>
+                          <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-destructive" onClick={clearClient} aria-label="Remover cliente" title="Remover cliente">
+                            <X className="h-4 w-4" />
+                          </Button>
+                        </div>
+                        <div className="pdv-customer-meta">
+                          {selectedClient.telefone && <span><Phone className="h-3.5 w-3.5" /><span>{selectedClient.telefone}</span></span>}
+                          {selectedClient.cpf_cnpj && <span><IdCard className="h-3.5 w-3.5" /><span>{selectedClient.cpf_cnpj}</span></span>}
+                          {selectedClient.email && <span><Mail className="h-3.5 w-3.5" /><span>{selectedClient.email}</span></span>}
+                        </div>
+                        {area === "industrial" && !termsLoading && !termsError && !paymentTerms.conditionConfigured && (
+                          <p role="status" className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+                            Condição de pagamento não configurada: este ROL usará pagamento na retirada e não seguirá para faturamento. Para faturar, configure a condição no cadastro do cliente antes de finalizar.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className="pdv-items-card" aria-labelledby="pdv-items-title">
+                  <header className="pdv-items-header">
+                    <div className="pdv-card-title">
+                      <ShoppingCart aria-hidden="true" className="pdv-section-icon" />
+                      <h2 id="pdv-items-title">Itens do atendimento</h2>
+                      <span className="pdv-items-stats" aria-label={`${cart.length} ${cart.length === 1 ? "item" : "itens"}`}>{cart.length}</span>
+                    </div>
+                    {cart.length > 0 && <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-destructive" onClick={requestClearSale}>
+                      <Trash2 className="h-4 w-4" /> Limpar itens
+                    </Button>}
+                  </header>
+                  {selectedClient && (
+                    <div className="pdv-product-entry">
+                      <div
+                        className="pdv-product-search"
+                        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setShowProductList(false); }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            searchInputRef.current?.focus();
+                            setShowProductList(false);
+                          }
+                        }}
+                      >
+                        <Search className="h-4 w-4" />
+                        <Input
+                          aria-label="Buscar produto ou serviço por nome ou código"
+                          id="pdv-product-search"
+                          ref={searchInputRef}
+                          disabled={catalogLoading || catalogError}
+                          placeholder={catalogLoading ? "Carregando tabela de preços..." : catalogError ? "Tabela indisponível" : "Produto, serviço ou código (F3)"}
+                          value={searchTerm}
+                          onChange={(event) => {
+                            setSearchTerm(event.target.value);
+                            setShowProductList(true);
+                          }}
+                          onFocus={() => setShowProductList(true)}
+                          skipUppercase
+                        />
+                        {showProductList && searchTerm.trim() && (
+                          <div className="pdv-product-result-list">
+                            {isLoadingProdutos ? (
+                              <div className="flex items-center justify-center gap-2 p-3 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando produtos…</div>
+                            ) : filteredProdutos.length === 0 ? (
+                              <p className="p-3 text-center text-sm text-muted-foreground">Nenhum produto ou serviço encontrado.</p>
+                            ) : (
+                              filteredProdutos.map((produto) => {
+                                const preco = getPrecoForProduto(produto);
+                                return (
+                                  <button key={produto.id} type="button" disabled={!catalogReady} onClick={() => addToCart(produto)}>
+                                    <span className="min-w-0">
+                                      <span className="block truncate text-sm font-semibold">{produto.nome}</span>
+                                      <span className="block text-[11px] text-muted-foreground">{produto.codigo || "Sem código"}</span>
+                                    </span>
+                                    <span className="shrink-0 text-right text-sm font-bold text-success">
+                                      {formatCurrency(preco)}
+                                      <span className="block text-[10px] font-medium text-muted-foreground">por {getPriceUnitLabel(getUnidadeLabel(produto.unidade))}</span>
+                                    </span>
+                                  </button>
+                                );
+                              })
+                            )}
                           </div>
                         )}
-                        <div className="flex items-center gap-1">
-                          <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-primary" onClick={() => openDetalhesModal(item)} aria-label={`Detalhes de ${item.nome}`}><FileText className="h-4 w-4" /></Button>
-                          <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeFromCart(getCartLineKey(item))} aria-label={`Remover ${item.nome}`}><Trash2 className="h-4 w-4" /></Button>
+                      </div>
+
+                      {currentItem && (
+                        <div className="pdv-product-quantity-field">
+                          <span>Último item · {isMeterUnit(currentItem.unidade) ? "Área calculada" : getQuantityInputLabel(currentItem.unidade)}</span>
+                          {isMeterUnit(currentItem.unidade) ? (
+                            <div className="flex min-h-10 items-center rounded-md border bg-muted/30 px-3 text-sm font-semibold">
+                              {currentItem.metragem_m2 ? `${formatSquareMetres(currentItem.metragem_m2)} m²` : "Informe as medidas no item"}
+                            </div>
+                          ) : (
+                            <div className="pdv-product-quantity">
+                              <button type="button" onClick={() => updateQuantity(getCartLineKey(currentItem), -1)} aria-label="Diminuir quantidade do item atual"><Minus className="h-4 w-4" /></button>
+                              <Input aria-label="Quantidade do item atual" inputMode="decimal" value={quantityDrafts[getCartLineKey(currentItem)] ?? String(currentItem.quantidade)} onChange={(event) => editQuantity(currentItem, event.target.value)} />
+                              <button type="button" disabled={!catalogReady} onClick={() => updateQuantity(getCartLineKey(currentItem), 1)} aria-label="Aumentar quantidade do item atual"><Plus className="h-4 w-4" /></button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <Button type="button" className="pdv-add-button gap-2" disabled={!catalogReady} onClick={handleAddCurrentProduct}>
+                        <ShoppingCart className="h-4 w-4" /> Adicionar
+                      </Button>
+
+                      {(catalogError || (selectedClient && catalogLoading) || invalidQuantity) && (
+                        <div className="pdv-entry-status rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
+                          {catalogError ? <>Não foi possível carregar clientes, tabela ou condição de pagamento. <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={() => { void refetchPrices(); void refetchTerms(); void refetchProducts(); if (selectedClientId) void detail.refetch(); }}>Tentar novamente</Button></> : invalidQuantity ? "Quantidade deve ser maior que zero e até 999. Peças exigem valores inteiros." : "Carregando tabela e condição de pagamento…"}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {cart.length === 0 ? (
+                    <div className="pdv-items-empty">
+                      <ShoppingCart aria-hidden="true" className="h-5 w-5" />
+                      <p>{selectedClient ? "Busque um produto ou serviço para iniciar a lista." : "Selecione um cliente para lançar o primeiro item."}</p>
+                    </div>
+                  ) : (
+                    <div className="pdv-items-content" role="region" aria-label="Lista de itens do atendimento" tabIndex={0}>
+                      <table className="pdv-items-table" role="table" aria-label="Itens do atendimento">
+                        <thead>
+                          <tr>
+                            <th scope="col">Descrição</th>
+                            <th scope="col">Medida</th>
+                            <th scope="col" className="pdv-line-price">Preço unit.</th>
+                            <th scope="col" className="pdv-line-total">Total</th>
+                            <th scope="col" className="pdv-line-actions">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cart.map((item, index) => {
+                            const temDetalhes = hasItemDetalhes(item);
+                            const measurePending = !hasValidMeterArea(item);
+                            return (
+                              <tr key={getCartLineKey(item)} className={cn(item.avarias && "bg-warning/5")}>
+                                <td>
+                                  <small className="pdv-item-code">#{index + 1}{item.codigo && ` · ${item.codigo}`}</small>
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span className="pdv-item-name">{item.nome}</span>
+                                    {item.avarias && <AlertTriangle aria-label="Avaria registrada" className="h-3.5 w-3.5 shrink-0 text-warning" />}
+                                  </div>
+                                  <span className="pdv-item-description">
+                                    {item.descricao?.trim().toLocaleLowerCase("pt-BR") === "detalhes de peça registrados"
+                                      ? "Detalhes do item registrados"
+                                      : item.descricao || (temDetalhes ? "Detalhes do item registrados" : "Lavagem e processamento")}
+                                  </span>
+                                </td>
+                                <td className="pdv-line-measure">
+                                  <small className="pdv-line-label">{getPdvUnitDisplay(item.unidade)}</small>
+                                  {isMeterUnit(item.unidade) ? (
+                                    <div className="text-center text-sm font-semibold">
+                                      {measurePending ? (
+                                        <button type="button" className="pdv-measure-link" aria-label={`Informar medida de ${item.nome}`} onClick={() => openDetalhesModal(item)}>Informar medida</button>
+                                      ) : `${formatSquareMetres(item.metragem_m2 ?? 0)} m²`}
+                                      {item.largura_m && item.comprimento_m && <span className="mt-0.5 block text-[10px] font-normal text-muted-foreground">{formatMetres(item.largura_m)} × {formatMetres(item.comprimento_m)} m</span>}
+                                    </div>
+                                  ) : (
+                                    <div className="pdv-table-quantity">
+                                      <button type="button" onClick={() => updateQuantity(getCartLineKey(item), -1)} aria-label={`Diminuir ${item.nome}`}><Minus className="h-3.5 w-3.5" /></button>
+                                      <Input aria-label={`${getQuantityInputLabel(item.unidade)} de ${item.nome}`} inputMode={item.unidade === "Kg" ? "decimal" : "numeric"} value={quantityDrafts[getCartLineKey(item)] ?? String(item.quantidade)} onChange={(event) => editQuantity(item, event.target.value)} />
+                                      <button type="button" onClick={() => updateQuantity(getCartLineKey(item), 1)} aria-label={`Aumentar ${item.nome}`}><Plus className="h-3.5 w-3.5" /></button>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="pdv-line-price">
+                                  {formatCurrency(item.preco)}
+                                  <small>por {getPriceUnitLabel(item.unidade)}</small>
+                                </td>
+                                <td className="pdv-line-total">
+                                  <small className="pdv-narrow-label">Total</small>
+                                  {measurePending ? "A calcular" : formatCurrency(getLineTotal(item))}
+                                </td>
+                                <td className="pdv-line-actions">
+                                  <div className="pdv-item-actions">
+                                    <Button type="button" variant="outline" size="icon" className="h-8 w-8 text-primary" onClick={() => openDetalhesModal(item)} aria-label={`Detalhes de ${item.nome}`} title="Editar detalhes do item"><Pencil className="h-4 w-4" /></Button>
+                                    <Button type="button" variant="outline" size="icon" className="h-8 w-8 text-destructive" onClick={() => removeFromCart(getCartLineKey(item))} aria-label={`Remover ${item.nome}`} title="Remover item"><Trash2 className="h-4 w-4" /></Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <NotesContainer className="pdv-roll-notes">
+                    {mode !== "rol" && (
+                      <summary>Observações do {serviceLabel}{rolNotes && <span> · {rolNotes.length}/500</span>}</summary>
+                    )}
+                    <label className={mode === "rol" ? "pdv-notes-label" : "sr-only"} htmlFor="pdv-rol-notes">Observações do {serviceLabel}</label>
+                    <Textarea
+                      id="pdv-rol-notes"
+                      aria-describedby="pdv-rol-notes-count"
+                      value={rolNotes}
+                      maxLength={500}
+                      onChange={(event) => setRolNotes(event.target.value)}
+                      placeholder="Ex.: manchas na gola, passadoria leve, embalar em separado..."
+                      rows={2}
+                    />
+                    <small id="pdv-rol-notes-count">{rolNotes.length} / 500</small>
+                  </NotesContainer>
+                </section>
+                {mode === "orcamento" && (
+                  <section className="pdv-reference-card pdv-validity-card" aria-labelledby="pdv-quote-validity-title">
+                    <div>
+                      <h2 id="pdv-quote-validity-title"><label htmlFor="pdv-quote-validity">Validade da proposta</label></h2>
+                      <p>Preços válidos até esta data. A proposta não reserva capacidade.</p>
+                    </div>
+                    <Input
+                      id="pdv-quote-validity"
+                      type="date"
+                      min={format(new Date(), "yyyy-MM-dd")}
+                      value={quoteValidUntil}
+                      onChange={(event) => setQuoteValidUntil(event.target.value)}
+                      aria-label="Data de validade do orçamento"
+                    />
+                  </section>
+                )}
+              </div>
+              <div className="pdv-checkout-column">
+                {mode !== "orcamento" && (
+                  <section className="pdv-reference-card pdv-capacity-card" aria-labelledby="pdv-capacity-title">
+                    <h2 id="pdv-capacity-title">Prazo e entrega</h2>
+                    <div className="pdv-delivery-mode" role="group" aria-label="Modalidade de entrega">
+                      <button
+                        type="button"
+                        aria-pressed={fulfillment.deliveryMode === "balcao"}
+                        className={fulfillment.deliveryMode === "balcao" ? "is-active" : undefined}
+                        disabled={!selectedClient}
+                        onClick={() => setFulfillment((current) => ({ ...current, deliveryMode: "balcao" }))}
+                      >
+                        <Archive className="h-4 w-4" /> Retirada
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={fulfillment.deliveryMode === "entrega"}
+                        className={fulfillment.deliveryMode === "entrega" ? "is-active" : undefined}
+                        disabled={!selectedClient}
+                        onClick={() => setFulfillment((current) => ({ ...current, deliveryMode: "entrega" }))}
+                      >
+                        <Truck className="h-4 w-4" /> Delivery
+                      </button>
+                    </div>
+                    <div className="pdv-capacity-date">
+                      <span className="min-w-0">
+                        <small>Data prometida</small>
+                        <strong>{format(fulfillment.deliveryDate, "dd/MM/yyyy")} <span className="font-medium text-muted-foreground">({format(fulfillment.deliveryDate, "EEEE", { locale: ptBR })})</span></strong>
+                      </span>
+                    </div>
+                    <Button type="button" variant="outline" size="sm" className="pdv-agenda-button gap-2" aria-label="Consultar agenda e capacidade" disabled={!selectedClient} onClick={() => openFulfillmentModal()}>
+                      <CalendarDays className="h-4 w-4" /> Consultar agenda
+                    </Button>
+                    <div className="pdv-capacity-summary" aria-live="polite">
+                      {capacityLoading ? (
+                        <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Consultando agenda…</p>
+                      ) : capacityError ? (
+                        <p role="alert" className="text-xs text-destructive">Não foi possível validar a capacidade.</p>
+                      ) : !capacity?.configured ? (
+                        <p className="text-xs text-muted-foreground">
+                          Sem limite diário configurado para {areaLabel.toLowerCase()}.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="pdv-capacity-meter-row">
+                            <span>Capacidade agendada</span>
+                            <div className="pdv-capacity-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(capacityProgress)} aria-label={`Capacidade utilizada: ${capacityProgress.toFixed(0)}%`}><span style={{ width: `${capacityProgress}%` }} /></div>
+                            <strong aria-label={`Capacidade já agendada para ${format(fulfillment.deliveryDate, "dd/MM/yyyy")}: ${formatCarga(capacityReserved)} de ${formatCarga(capacityLimit)} peças ou cargas`}>
+                              {formatCarga(capacityReserved)}/{formatCarga(capacityLimit)}
+                            </strong>
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">Após este ROL: {formatCarga(capacityLoad)}/{formatCarga(capacityLimit)} · +{formatCarga(totalItems)} peças/carga.</p>
+                        </>
+                      )}
+                    </div>
+                  </section>
+                )}
+                <aside id="pdv-fechamento" className="pdv-checkout" tabIndex={-1} aria-labelledby="pdv-payment-title">
+                  <header className="pdv-checkout-header">
+                    <h2 id="pdv-payment-title">{mode === "orcamento" ? "Fechar orçamento" : "Fechamento do atendimento"}</h2>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button type="button" className="pdv-more-actions-trigger" aria-label="Mais Ações"><MoreHorizontal className="h-4 w-4" /></button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-64 p-2">
+                        <DropdownMenuLabel className="px-2 pb-1 text-xs uppercase tracking-wide text-muted-foreground">Ações do atendimento</DropdownMenuLabel>
+                        {canManageContracts && <DropdownMenuItem disabled={!selectedClient} onSelect={() => { if (selectedClient) setShowContracts(true); }}><FileText className="mr-2 h-4 w-4" />Contrato do cliente</DropdownMenuItem>}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger><FileText className="mr-2 h-4 w-4" />Venda atual</DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="w-64 p-2">
+                            <DropdownMenuItem disabled={!currentItem} onSelect={() => { if (currentItem) openDetalhesModal(currentItem); }}><FileText className="mr-2 h-4 w-4" />Detalhes do item</DropdownMenuItem>
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={requestClearSale}><Trash2 className="mr-2 h-4 w-4" />Cancelar venda<DropdownMenuShortcut>F8</DropdownMenuShortcut></DropdownMenuItem>
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                        <DropdownMenuSeparator />
+                        {canOperateCaixa && <DropdownMenuItem disabled={!canReceivePayments} onSelect={() => { if (canReceivePayments) setShowSuprimentoModal(true); }}><ArrowUpCircle className="mr-2 h-4 w-4" />Suprimento</DropdownMenuItem>}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger><Keyboard className="mr-2 h-4 w-4" />Tela e atalhos</DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="w-56 p-2">
+                            <DropdownMenuItem onSelect={() => setShowAjudaAtalhos(true)}><Keyboard className="mr-2 h-4 w-4" />Atalhos<DropdownMenuShortcut>F1</DropdownMenuShortcut></DropdownMenuItem>
+                            <DropdownMenuItem onSelect={toggleFullscreen}>{isFullscreen ? <Minimize className="mr-2 h-4 w-4" /> : <Maximize className="mr-2 h-4 w-4" />}Tela cheia<DropdownMenuShortcut>F11</DropdownMenuShortcut></DropdownMenuItem>
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </header>
+                  <div className="pdv-total-banner">
+                    <span>{itemWithPendingMeasure ? "Total parcial do" : "Total do"} {serviceLabel}</span>
+                    <strong>{formatCurrency(mode === "orcamento" ? totalValue : totalAfterDiscount)}</strong>
+                  </div>
+                  {mode !== "orcamento" && (
+                    <>
+                      {!offlineRuntime.isOperationalOnline && <p className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Modo offline: salve apenas ROL sem recebimento. A validação de capacidade será refeita ao sincronizar.</p>}
+                      {offlineRuntime.isOperationalOnline && !isLoadingCaixa && !canReceivePayments && !isFaturado && <p className="mt-2 text-xs text-warning">Abra o caixa e confirme sua permissão para receber agora.</p>}
+                      {offlineRuntime.isOperationalOnline && !isLoadingCaixa && canOperateCaixa && !caixaAberto && (
+                        <Button type="button" variant="outline" size="sm" className="mt-2 w-full" onClick={() => setShowAbrirCaixaModal(true)}>
+                          Abrir caixa para receber
+                        </Button>
+                      )}
+                      <h3 className="pdv-payment-label">Forma de pagamento</h3>
+                      <div className="pdv-payment-options">
+                        {PDV_PAYMENT_OPTIONS.map(({ label, method, icon: Icon }) => (
+                          <button
+                            key={label}
+                            type="button"
+                            className="pdv-payment-option"
+                            aria-pressed={paymentShortcut?.formaPagamento === method}
+                            disabled={!canChoosePayment || (method !== null && !canReceivePayments)}
+                            onClick={() => selectPayment(method)}
+                          >
+                            <Icon aria-hidden="true" /> {label}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  <div role="status" className={cn("pdv-checkout-status", checkoutBlockReasons.length > 0 && "has-blockers")}>
+                    {checkoutBlockReasons.length > 0 ? (
+                      <>
+                        <AlertTriangle aria-hidden="true" />
+                        <ul>
+                          {checkoutBlockReasons.map((reason) => (
+                            <li key={reason}>
+                              {reason === measureBlockReason && itemWithPendingMeasure ? (
+                                <button type="button" className="pdv-measure-link" onClick={() => openDetalhesModal(itemWithPendingMeasure)}>{reason}</button>
+                              ) : reason}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 aria-hidden="true" />
+                        <p>{mode === "orcamento" ? "Proposta pronta para salvar." : isFaturado ? "O valor seguirá para faturamento." : "Atendimento pronto para finalizar."}</p>
+                      </>
+                    )}
+                  </div>
+                  {mode !== "orcamento" && (cart.length > 0 || deliveryFeeAmount > 0) && (
+                    <div className="pdv-summary-lines">
+                      <div className="pdv-summary-line"><span>Subtotal</span><strong>{formatCurrency(totalValue)}</strong></div>
+                      <div className="pdv-adjustment-line">
+                        <span className="text-[13px] text-muted-foreground">Desconto</span>
+                        <button type="button" className="pdv-adjustment-button" disabled={!cartValid} aria-label="Configurar desconto" onClick={() => { setPaymentAdjustmentOnly(true); handleOpenPagamento(); }}>{formatCurrency(effectiveDiscount)} <Pencil aria-hidden="true" /></button>
+                      </div>
+                      <div className="pdv-adjustment-line">
+                        <span className="text-[13px] text-muted-foreground">{fulfillment.urgent ? "Lavagem Expressa" : "Acréscimo"}</span>
+                        <button type="button" className="pdv-adjustment-button" disabled={!selectedClient} aria-label="Configurar Lavagem Expressa" onClick={() => openFulfillmentModal()}>{formatCurrency(urgencyAmount)} <Pencil aria-hidden="true" /></button>
+                      </div>
+                      {deliveryFeeAmount > 0 && <div className="pdv-summary-line"><span>Taxa de delivery</span><strong>{formatCurrency(deliveryFeeAmount)}</strong></div>}
+                    </div>
+                  )}
+                  {canOperateCaixa && selectedClient && mode !== "orcamento" && (
+                    <div className="pdv-credit-row">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <CreditCard className="h-4 w-4 shrink-0 text-primary" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-muted-foreground">Crédito disponível</p>
+                          <p className="text-sm font-bold text-foreground">{isLoadingCustomerCredit ? "Consultando…" : formatCurrency(Number(customerCredit?.saldo ?? 0))}</p>
                         </div>
                       </div>
-                    </article>
-                  ))}
-                </div>
-
-                <table className="pdv-items-table">
-                  <thead>
-                    <tr>
-                      <th className="w-14 text-center">#</th>
-                      <th className="w-[105px]">Item</th>
-                      <th>Descrição</th>
-                      <th className="w-[128px] text-center">Qtd. / peso / área</th>
-                      <th className="w-[94px] text-center">Unidade</th>
-                      <th className="w-[105px] text-right">Preço unit.</th>
-                      <th className="w-[113px] text-right">Total</th>
-                      <th className="w-[110px] text-center">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cart.length === 0 ? (
-                      <tr>
-                        <td colSpan={8}>
-                          <div className="pdv-items-empty">
-                            <ShoppingCart className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                            <p className="font-medium">Nenhum item lançado</p>
-                            <p className="mt-1 text-xs">Os itens adicionados aparecerão aqui.</p>
-                          </div>
-                        </td>
-                      </tr>
-                    ) : (
-                      cart.map((item, index) => {
-                        const temDetalhes = hasItemDetalhes(item);
-                        return (
-                          <tr key={getCartLineKey(item)} className={cn(item.avarias && "bg-warning/5")}>
-                            <td className="text-center font-semibold text-muted-foreground">{index + 1}</td>
-                            <td>
-                              <div className="pdv-item-product">
-                                <span className="pdv-item-thumb"><Package className="h-5 w-5" /></span>
-                                <span className="min-w-0"><span className="pdv-item-code">{item.codigo || String(index + 1).padStart(3, "0")}</span></span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <span className="pdv-item-name">{item.nome}</span>
-                                {item.avarias && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />}
-                              </div>
-                              <span className="pdv-item-description">
-                                {item.descricao?.trim().toLocaleLowerCase("pt-BR") === "detalhes de peça registrados"
-                                  ? "Detalhes do item registrados"
-                                  : item.descricao || (temDetalhes ? "Detalhes do item registrados" : "Lavagem e processamento")}
-                              </span>
-                            </td>
-                            <td>
-                              {isMeterUnit(item.unidade) ? (
-                                <div className="text-center text-sm font-semibold">
-                                  {item.metragem_m2 ? `${formatSquareMetres(item.metragem_m2)} m²` : <span className="text-destructive">Pendente</span>}
-                                  {item.largura_m && item.comprimento_m && <span className="mt-0.5 block text-[10px] font-normal text-muted-foreground">{formatMetres(item.largura_m)} × {formatMetres(item.comprimento_m)} m</span>}
-                                </div>
-                              ) : (
-                                <div className="pdv-table-quantity">
-                                  <button type="button" onClick={() => updateQuantity(getCartLineKey(item), -1)} aria-label={`Diminuir ${item.nome}`}><Minus className="h-3.5 w-3.5" /></button>
-                                  <Input aria-label={`${getQuantityInputLabel(item.unidade)} de ${item.nome}`} inputMode={item.unidade === "Kg" ? "decimal" : "numeric"} value={quantityDrafts[getCartLineKey(item)] ?? String(item.quantidade)} onChange={(event) => editQuantity(item, event.target.value)} />
-                                  <button type="button" onClick={() => updateQuantity(getCartLineKey(item), 1)} aria-label={`Aumentar ${item.nome}`}><Plus className="h-3.5 w-3.5" /></button>
-                                </div>
-                              )}
-                            </td>
-                            <td className="text-center"><span className="pdv-unit-chip">{getPdvUnitDisplay(item.unidade)}</span></td>
-                            <td className="text-right font-semibold tabular-nums">
-                              <span className="block">{formatCurrency(item.preco)}</span>
-                              <span className="block text-[10px] font-normal text-muted-foreground">por {getPriceUnitLabel(item.unidade)}</span>
-                            </td>
-                            <td className="text-right font-black tabular-nums">{formatCurrency(getLineTotal(item))}</td>
-                            <td>
-                              <div className="pdv-item-actions">
-                                <Button type="button" variant="outline" size="icon" className="h-10 w-10 text-primary" onClick={() => openDetalhesModal(item)} aria-label={`Detalhes de ${item.nome}`} title="Editar detalhes do item"><Pencil className="h-4 w-4" /></Button>
-                                <Button type="button" variant="outline" size="icon" className="h-10 w-10 text-destructive" onClick={() => removeFromCart(getCartLineKey(item))} aria-label={`Remover ${item.nome}`} title="Remover item"><Trash2 className="h-4 w-4" /></Button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="pdv-roll-notes">
-                <label htmlFor="pdv-rol-notes">Observações do {serviceLabel}</label>
-                <Textarea
-                  id="pdv-rol-notes"
-                  value={rolNotes}
-                  maxLength={500}
-                  onChange={(event) => setRolNotes(event.target.value)}
-                  placeholder="Ex.: manchas na gola, passadoria leve, embalar em separado..."
-                  rows={2}
-                />
-                <small>{rolNotes.length} / 500</small>
-              </div>
-
-            </section>
-          </section>
-          </section>
-
-          <aside className="pdv-right-column" aria-label={mode === "orcamento" ? "Validade, resumo e salvamento da proposta" : "Prazo, capacidade, resumo e finalização do pedido"}>
-            {mode === "orcamento" ? (
-              <section className="pdv-reference-card pdv-capacity-card" aria-labelledby="pdv-quote-validity-title">
-                <div className="pdv-card-title-row">
-                  <div className="pdv-card-title">
-                    <span className="pdv-step-number" aria-hidden="true">3</span>
-                    <div>
-                      <h2 id="pdv-quote-validity-title">Validade da proposta</h2>
-                      <p className="mt-1 text-xs text-muted-foreground">Defina até quando os preços deste orçamento serão válidos.</p>
+                      <div className="flex shrink-0 gap-1.5">
+                        <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={!canReceivePayments} onClick={() => { setCustomerCreditMode("add"); setShowCustomerCreditModal(true); }}>
+                          <CreditCard className="h-3.5 w-3.5" /> Adicionar
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={!canReceivePayments || Number(customerCredit?.saldo ?? 0) <= 0} onClick={() => { setCustomerCreditMode("subtract"); setShowCustomerCreditModal(true); }}>
+                          Abater
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </div>
-                <label htmlFor="pdv-quote-validity" className="mt-3 block text-sm font-semibold">Válido até</label>
-                <Input
-                  id="pdv-quote-validity"
-                  type="date"
-                  min={format(new Date(), "yyyy-MM-dd")}
-                  value={quoteValidUntil}
-                  onChange={(event) => setQuoteValidUntil(event.target.value)}
-                  aria-label="Data de validade do orçamento"
-                />
-                <p className="mt-2 text-xs text-muted-foreground">A proposta não define data de entrega, não reserva capacidade e não movimenta o caixa.</p>
-              </section>
-            ) : (
-            <section className="pdv-reference-card pdv-capacity-card" aria-labelledby="pdv-capacity-title">
-              <div className="pdv-card-title-row">
-                <div className="pdv-card-title">
-                  <span className="pdv-step-number" aria-hidden="true">3</span>
-                  <h2 id="pdv-capacity-title">Prazo e capacidade</h2>
-                </div>
-              </div>
-              <div className="pdv-delivery-mode" aria-label="Modalidade de entrega">
-                <button
-                  type="button"
-                  className={fulfillment.deliveryMode === "balcao" ? "is-active" : undefined}
-                  disabled={!selectedClient}
-                  onClick={() => setFulfillment((current) => ({ ...current, deliveryMode: "balcao" }))}
-                >
-                  <Archive className="h-4 w-4" /> Retirada
-                </button>
-                <button
-                  type="button"
-                  className={fulfillment.deliveryMode === "entrega" ? "is-active" : undefined}
-                  disabled={!selectedClient}
-                  onClick={() => setFulfillment((current) => ({ ...current, deliveryMode: "entrega" }))}
-                >
-                  <Truck className="h-4 w-4" /> Delivery
-                </button>
-              </div>
-              <div className="pdv-capacity-date">
-                <span className="pdv-capacity-date-icon"><CalendarDays className="h-4 w-4" /></span>
-                <span className="min-w-0">
-                  <small>Data prometida</small>
-                  <strong>{format(fulfillment.deliveryDate, "dd/MM/yyyy")} <span className="font-medium text-muted-foreground">({format(fulfillment.deliveryDate, "EEEE", { locale: ptBR })})</span></strong>
-                </span>
-              </div>
-              <Button type="button" variant="outline" size="sm" className="mt-2 w-full gap-2" disabled={!selectedClient} onClick={() => openFulfillmentModal()}>
-                <CalendarDays className="h-4 w-4" /> Consultar agenda e capacidade
-              </Button>
-              <div className="pdv-capacity-summary">
-                <div className="pdv-capacity-heading">
-                  <span className="flex items-center gap-1.5">Capacidade de {format(fulfillment.deliveryDate, "dd/MM/yyyy")} <Info className="h-3.5 w-3.5 text-primary" /></span>
-                </div>
-                {capacityLoading ? (
-                  <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Consultando agenda…</p>
-                ) : capacityError ? (
-                  <p role="alert" className="mt-2 text-xs text-destructive">Não foi possível validar a capacidade.</p>
-                ) : !capacity?.configured ? (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Sem limite diário padrão configurado para {areaLabel.toLowerCase()}.
-                  </p>
-                ) : (
-                  <>
-                    <div className="pdv-capacity-meter-row">
-                      <div className="pdv-capacity-meter" aria-label={`Capacidade utilizada: ${capacityProgress.toFixed(0)}%`}><span style={{ width: `${capacityProgress}%` }} /></div>
-                      <strong aria-label={`Capacidade já agendada para ${format(fulfillment.deliveryDate, "dd/MM/yyyy")}: ${formatCarga(capacityReserved)} de ${formatCarga(capacityLimit)} peças ou cargas`}>
-                        {formatCarga(capacityReserved)}/{formatCarga(capacityLimit)}
-                      </strong>
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">Após este ROL: {formatCarga(capacityLoad)}/{formatCarga(capacityLimit)} · +{formatCarga(totalItems)} peças/carga.</p>
-                  </>
-                )}
-              </div>
-            </section>
-            )}
-            <section className="pdv-summary-card" aria-labelledby="pdv-summary-title">
-              <header>
-                <div className="pdv-summary-heading">
-                  <span className="pdv-step-number" aria-hidden="true">5</span>
-                  <h2 id="pdv-summary-title">Resumo do {serviceLabel}</h2>
-                </div>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button type="button" className="pdv-more-actions-trigger" aria-label="Mais Ações"><MoreHorizontal className="h-4 w-4" /></button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-64 p-2">
-                    <DropdownMenuLabel className="px-2 pb-1 text-xs uppercase tracking-wide text-muted-foreground">Ações do atendimento</DropdownMenuLabel>
-                    {canManageContracts && <DropdownMenuItem disabled={!selectedClient} onSelect={() => { if (selectedClient) setShowContracts(true); }}><FileText className="mr-2 h-4 w-4" />Contrato do cliente</DropdownMenuItem>}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger><FileText className="mr-2 h-4 w-4" />Venda atual</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="w-64 p-2">
-                        <DropdownMenuItem disabled={!currentItem} onSelect={() => { if (currentItem) openDetalhesModal(currentItem); }}><FileText className="mr-2 h-4 w-4" />Detalhes do item</DropdownMenuItem>
-                        <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={requestClearSale}><Trash2 className="mr-2 h-4 w-4" />Cancelar venda<DropdownMenuShortcut>F8</DropdownMenuShortcut></DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                    <DropdownMenuSeparator />
-                    {canOperateCaixa && <DropdownMenuItem disabled={!canReceivePayments} onSelect={() => { if (canReceivePayments) setShowSuprimentoModal(true); }}><ArrowUpCircle className="mr-2 h-4 w-4" />Suprimento</DropdownMenuItem>}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger><Keyboard className="mr-2 h-4 w-4" />Tela e atalhos</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="w-56 p-2">
-                        <DropdownMenuItem onSelect={() => setShowAjudaAtalhos(true)}><Keyboard className="mr-2 h-4 w-4" />Atalhos<DropdownMenuShortcut>F1</DropdownMenuShortcut></DropdownMenuItem>
-                        <DropdownMenuItem onSelect={toggleFullscreen}>{isFullscreen ? <Minimize className="mr-2 h-4 w-4" /> : <Maximize className="mr-2 h-4 w-4" />}Tela cheia<DropdownMenuShortcut>F11</DropdownMenuShortcut></DropdownMenuItem>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </header>
-              <div className="pdv-summary-lines">
-                <div className="pdv-summary-line"><span>Subtotal</span><strong>{formatCurrency(totalValue)}</strong></div>
-                {mode !== "orcamento" && <>
-                  <div className="pdv-adjustment-line">
-                    <span className="text-[13px] text-muted-foreground">Desconto</span>
-                    <button type="button" className="pdv-adjustment-button" aria-label="Configurar desconto" onClick={() => { setPaymentShortcut(null); setPaymentAdjustmentOnly(true); handleOpenPagamento(); }}>{formatCurrency(effectiveDiscount)}</button>
-                    <span className="flex h-[34px] items-center justify-center rounded-md border text-xs font-bold text-muted-foreground">%</span>
-                  </div>
-                  <div className="pdv-adjustment-line">
-                    <span className="text-[13px] text-muted-foreground">{fulfillment.urgent ? "Lavagem Expressa" : "Acréscimo"}</span>
-                    <button type="button" className="pdv-adjustment-button" aria-label="Configurar Lavagem Expressa" onClick={() => openFulfillmentModal()}>{formatCurrency(urgencyAmount)}</button>
-                    <span className="flex h-[34px] items-center justify-center rounded-md border text-xs font-bold text-muted-foreground">%</span>
-                  </div>
-                </>}
-                {mode !== "orcamento" && deliveryFeeAmount > 0 && <div className="pdv-summary-line"><span>Taxa de delivery</span><strong>{formatCurrency(deliveryFeeAmount)}</strong></div>}
-              </div>
-              {canOperateCaixa && mode !== "orcamento" && (
-                <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-primary/20 bg-primary/[0.04] px-3 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <CreditCard className="h-4 w-4 shrink-0 text-primary" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-muted-foreground">Crédito disponível</p>
-                      <p className="text-sm font-bold text-foreground">{isLoadingCustomerCredit ? "Consultando…" : formatCurrency(Number(customerCredit?.saldo ?? 0))}</p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 gap-1.5">
-                  <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={!canReceivePayments} onClick={() => { setCustomerCreditMode("add"); setShowCustomerCreditModal(true); }}>
-                    <CreditCard className="h-3.5 w-3.5" /> Adicionar
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={!canReceivePayments || Number(customerCredit?.saldo ?? 0) <= 0} onClick={() => { setCustomerCreditMode("subtract"); setShowCustomerCreditModal(true); }}>
-                    Abater
-                  </Button>
-                  </div>
-                </div>
-              )}
-              <div className="pdv-total-banner">
-                <small>Total do {serviceLabel}</small>
-                <strong>{formatCurrency(mode === "orcamento" ? totalValue : totalAfterDiscount)}</strong>
-              </div>
-            </section>
-
-            <section className="pdv-payment-card" aria-labelledby="pdv-payment-title">
-              <header>
-                <span className="pdv-step-number" aria-hidden="true">6</span>
-                <div>
-                  <h2 id="pdv-payment-title">{mode === "orcamento" ? "Salvar proposta" : "Pagamento"}</h2>
-                  <p>{mode === "orcamento" ? "O orçamento não movimenta o caixa." : "Selecione a forma para a finalização."}</p>
-                </div>
-              </header>
-              <div
-                role="status"
-                aria-live="polite"
-                className={cn(
-                  "mt-3 rounded-lg border px-3 py-2.5 text-xs",
-                  checkoutBlockReasons.length > 0
-                    ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
-                    : "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100",
-                )}
-              >
-                <p className="flex items-center gap-2 font-semibold">
-                  {checkoutBlockReasons.length > 0
-                    ? <AlertTriangle className="h-4 w-4 shrink-0" />
-                    : <CheckCircle2 className="h-4 w-4 shrink-0" />}
-                  {checkoutBlockReasons.length > 0 ? "Antes de continuar" : mode === "orcamento" ? "Proposta pronta para salvar" : "Atendimento pronto para finalizar"}
-                </p>
-                {checkoutBlockReasons.length > 0 ? (
-                  <ul className="mt-1.5 space-y-1 pl-6">
-                    {checkoutBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}
-                  </ul>
-                ) : (
-                  <p className="mt-1 pl-6">
-                    {mode === "orcamento"
-                      ? "Salvar a proposta não movimenta o caixa."
-                      : isFaturado
-                        ? "O valor seguirá para faturamento, sem recebimento neste caixa."
-                        : "Na próxima etapa, forma, valor recebido, troco e dados obrigatórios de pagamento serão conferidos antes de gravar o ROL."}
-                  </p>
-                )}
-              </div>
-              {mode === "orcamento" ? (
-                <div className="pdv-payment-actions pdv-quote-actions">
-                  <div className="pdv-quote-notice"><Calculator className="h-5 w-5" /><span><strong>{quoteValidUntil ? `Válido até ${format(new Date(`${quoteValidUntil}T00:00:00`), "dd/MM/yyyy")}` : "Defina a validade da proposta"}</strong><small>Cliente, operação, responsável e itens ficam registrados.</small></span></div>
-                  <Button type="button" data-testid="pdv-save-quote" className="pdv-finish-button gap-2" disabled={!cartValid || !quoteValidUntil || quoteValidUntil < format(new Date(), "yyyy-MM-dd") || savePdvQuote.isPending || !offlineRuntime.isOperationalOnline} onClick={() => void handleSaveQuote()}>
-                    {savePdvQuote.isPending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />} Salvar orçamento
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  {!offlineRuntime.isOperationalOnline && <p className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">Modo offline: salve apenas ROL sem recebimento. A validação de capacidade será refeita ao sincronizar.</p>}
-                  {offlineRuntime.isOperationalOnline && !isLoadingCaixa && !canReceivePayments && !isFaturado && <p className="mt-2 text-xs text-warning">Abra o caixa e confirme sua permissão para receber agora.</p>}
-                  {offlineRuntime.isOperationalOnline && !isLoadingCaixa && canOperateCaixa && !caixaAberto && (
-                    <Button type="button" variant="outline" size="sm" className="mt-2 w-full" onClick={() => setShowAbrirCaixaModal(true)}>
-                      Abrir caixa para receber
-                    </Button>
                   )}
-                  <div className="pdv-payment-options">
-                    <button type="button" className={cn("pdv-payment-option", !isFaturado && canReceivePayments && (!paymentShortcut || paymentShortcut.pagoAgora && paymentShortcut.formaPagamento === "DINHEIRO") && "is-selected")} disabled={isFaturado || !canReceivePayments} onClick={() => { setPaymentAdjustmentOnly(false); setPaymentShortcut({ pagoAgora: true, formaPagamento: "DINHEIRO" }); handleOpenPagamento(); }}><Banknote className="h-5 w-5" /> Dinheiro</button>
-                    <button type="button" className={cn("pdv-payment-option", paymentShortcut?.pagoAgora && paymentShortcut.formaPagamento === "PIX" && "is-selected")} disabled={isFaturado || !canReceivePayments} onClick={() => { setPaymentAdjustmentOnly(false); setPaymentShortcut({ pagoAgora: true, formaPagamento: "PIX" }); handleOpenPagamento(); }}><Smartphone className="h-5 w-5" /> PIX</button>
-                    <button type="button" className={cn("pdv-payment-option", paymentShortcut?.pagoAgora && paymentShortcut.formaPagamento === "CARTAO_DEBITO" && "is-selected")} disabled={isFaturado || !canReceivePayments} onClick={() => { setPaymentAdjustmentOnly(false); setPaymentShortcut({ pagoAgora: true, formaPagamento: "CARTAO_DEBITO" }); handleOpenPagamento(); }}><CreditCard className="h-5 w-5" /> Cartão</button>
-                    <button type="button" className={cn("pdv-payment-option", paymentShortcut?.pagoAgora === false && "is-selected")} disabled={isFaturado || Boolean(fulfillmentBlockReason)} onClick={() => { setPaymentAdjustmentOnly(false); setPaymentShortcut({ pagoAgora: false, formaPagamento: null }); handleOpenPagamento(); }}><CalendarRange className="h-5 w-5" /> Posterior</button>
-                  </div>
-                  <div className="pdv-payment-actions">
-                    <Button type="button" data-testid="pdv-workflow-finalize" className="pdv-finish-button gap-2" disabled={!cartValid || isProcessingVenda || Boolean(fulfillmentBlockReason)} onClick={() => { setPaymentAdjustmentOnly(false); setPaymentShortcut(null); handleOpenPagamento(); }}>
-                      <CircleCheck className="h-5 w-5" /> {!offlineRuntime.isOperationalOnline ? "Salvar ROL offline" : isFaturado ? "Finalizar ROL faturado" : mode === "delivery" ? "Finalizar delivery (F4)" : "Finalizar ROL (F4)"}
-                    </Button>
-                    <Button type="button" variant="outline" className="pdv-print-button gap-2" onClick={() => {
-                      if (offlineReceipt) {
-                        void printOfflinePdvReceipt(offlineReceipt);
-                        return;
-                      }
-                      if (osRecemCriada) {
-                        void printROL(osRecemCriada.id);
-                        return;
-                      }
-                      toast.info("Finalize o atendimento antes de imprimir a ROL.");
-                    }}>
-                      <Printer className="h-4 w-4" /> Imprimir ROL (F5)
-                    </Button>
-                  </div>
-                </>
-              )}
-            </section>
-          </aside>
-        </div>
+                  <footer className="pdv-payment-actions">
+                    {mode === "orcamento" ? (
+                      <Button type="button" ref={checkoutActionRef} aria-keyshortcuts="F4" data-testid="pdv-save-quote" className="pdv-finish-button gap-2" disabled={!cartValid || !quoteValidUntil || quoteValidUntil < format(new Date(), "yyyy-MM-dd") || savePdvQuote.isPending || !offlineRuntime.isOperationalOnline} onClick={() => void handleSaveQuote()}>
+                        {savePdvQuote.isPending ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />} Salvar orçamento (F4)
+                      </Button>
+                    ) : (
+                      <>
+                        <Button type="button" ref={checkoutActionRef} aria-keyshortcuts="F4" data-testid="pdv-workflow-finalize" className="pdv-finish-button gap-2" disabled={!canOpenCheckout} onClick={() => { setPaymentAdjustmentOnly(false); handleOpenPagamento(); }}>
+                          <CircleCheck className="h-5 w-5" /> {!offlineRuntime.isOperationalOnline ? "Salvar ROL offline" : isFaturado ? "Finalizar ROL faturado" : mode === "delivery" ? "Finalizar delivery (F4)" : "Finalizar ROL (F4)"}
+                        </Button>
+                        <Button type="button" variant="outline" aria-keyshortcuts="F5"
+                          aria-label="Imprimir ROL (F5)" title="Imprimir ROL (F5)"
+                          disabled={!offlineReceipt && !osRecemCriada}
+                          onClick={() => {
+                            if (offlineReceipt) void printOfflinePdvReceipt(offlineReceipt);
+                            else if (osRecemCriada) void printROL(osRecemCriada.id);
+                          }}>
+                          <Printer aria-hidden="true" /> Imprimir ROL
+                        </Button>
+                      </>
+                    )}
+                  </footer>
+                </aside>
+              </div>
+            </div>
 
           </div>
         </div>
@@ -2398,7 +2362,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         urgencyPercentage={commercialRules?.urgencyPercentage ?? 30}
         fulfillmentAddressSnapshot={fulfillmentAddressSnapshot}
         fulfillmentBlockReason={fulfillmentBlockReason}
-        initialSelection={paymentShortcut}
+        initialSelection={paymentShortcut?.pagoAgora && !canReceivePayments ? null : paymentShortcut}
         onConfirm={handleFinalizarVenda}
         isLoading={isProcessingVenda}
       />
@@ -2457,11 +2421,17 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
       )}
 
       {/* Modal Consultar ROL */}
-      <ConsultarOSModal
+      <Suspense fallback={<p role="status" className="sr-only">Carregando recurso do PDV…</p>}>
+      {showConsultarOSModal && <ConsultarOSModal
+        key={lookupOrderNumber}
         open={showConsultarOSModal}
+        initialSearch={lookupOrderNumber}
         onOpenChange={(open) => {
           setShowConsultarOSModal(open);
-          if (!open) setPdvLookupMode("consulta");
+          if (!open) {
+            setPdvLookupMode("consulta");
+            setLookupOrderNumber("");
+          }
         }}
         positionMode={pdvLookupMode === "posicao"}
         canReceivePayments={canReceivePayments}
@@ -2482,7 +2452,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         } : undefined}
         onDarBaixa={canOperateCaixa || canManageOrders ? handleDarBaixa : undefined}
         onEnviarEntrada={(ordem) => {
-          void dispararNotificacaoAutomatica("rol_entrada", ordem.id, `rol:${ordem.id}:entrada:manual`).then((resultado) => {
+          void dispararNotificacaoAutomatica("rol_entrada", ordem.id, `rol:${ordem.id}:entrada`).then((resultado) => {
             if (resultado.partial) {
               toast.warning(`Aviso de entrada enviado para ${resultado.sentCount} de ${resultado.recipientCount} números. Confira os celulares cadastrados.`);
               return;
@@ -2506,13 +2476,13 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         onEnviarDisponibilidade={(ordem) => {
           void enviarAvisoDisponibilidade(ordem.id, ordem.entrega_modalidade, ordem.numero);
         }}
-      />
+      />}
 
-      <ConsultarOrcamentosPdvModal
+      {showPdvQuotesModal && <ConsultarOrcamentosPdvModal
         area={area}
         open={showPdvQuotesModal}
         onOpenChange={setShowPdvQuotesModal}
-      />
+      />}
 
       {/* Modal Receber Pagamento */}
       {canReceivePayments && osParaReceber && (
@@ -2537,16 +2507,21 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         onOpenChange={setShowListaDia}
       />}
 
-      {canViewDayList && <DisponibilizacaoDoDiaModal
+      {canUseAvailability && <DisponibilizacaoDoDiaModal
         open={showDisponibilizacaoDia}
         onOpenChange={setShowDisponibilizacaoDia}
         onEnviarDisponibilidade={enviarAvisoDisponibilidade}
+        onOpenOrder={(number) => {
+          setShowDisponibilizacaoDia(false);
+          setLookupOrderNumber(number);
+          openOrderLookup();
+        }}
       />}
 
-      <PdvWhatsAppDeviceModal
+      {showWhatsAppDeviceModal && <PdvWhatsAppDeviceModal
         open={showWhatsAppDeviceModal}
         onOpenChange={setShowWhatsAppDeviceModal}
-      />
+      />}
 
       {canManageContracts && selectedClient && <Dialog open={showContracts} onOpenChange={setShowContracts}>
         <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
@@ -2557,21 +2532,17 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
         </DialogContent>
       </Dialog>}
 
-      {canCreateClient && <CadastroCompletoClientePdvModal
+      {canCreateClient && showFullClientModal && <CadastroCompletoClientePdvModal
         open={showFullClientModal}
         onOpenChange={setShowFullClientModal}
-        clientes={clientesFiltradosPorTipo}
         initialSearch={clientSearch}
-        isLoadingClientes={isLoadingClientes}
-        hasClientesError={clientsError}
-        onRetryClientes={() => { void refetchClients(); }}
         canCreateClient={canCreateClient}
         canEditClient={canAccessRoute("/" + area + "/clientes")}
         onSelectClient={(clientId) => {
           selectClient(clientId);
-          void refetchClients();
         }}
       />}
+      </Suspense>
 
       {/* Modal Ajuda Atalhos */}
       <AjudaAtalhosModal

@@ -1,5 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useState } from "react";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -19,9 +19,6 @@ import { useFornecedores } from "@/hooks/useFornecedores";
 import { EstoqueDashboard } from "@/components/estoque/EstoqueDashboard";
 import { EntradaEstoqueModal } from "@/components/estoque/EntradaEstoqueModal";
 import { SaidaEstoqueModal } from "@/components/estoque/SaidaEstoqueModal";
-import { LocaisEstoqueWorkspace } from "@/components/estoque/LocaisEstoqueWorkspace";
-import { MovimentacoesEstoqueWorkspace } from "@/components/estoque/MovimentacoesEstoqueWorkspace";
-import { ComprasWorkspace } from "@/components/estoque/ComprasWorkspace";
 import { toast } from "sonner";
 import {
   normalizeStockDirectoryCategory,
@@ -34,6 +31,9 @@ import {
 } from "@/lib/stockDirectory";
 import { downloadCsv } from "@/lib/csvExport";
 
+const LocaisEstoqueWorkspace = lazy(() => import("@/components/estoque/LocaisEstoqueWorkspace").then(module => ({ default: module.LocaisEstoqueWorkspace })));
+const MovimentacoesEstoqueWorkspace = lazy(() => import("@/components/estoque/MovimentacoesEstoqueWorkspace").then(module => ({ default: module.MovimentacoesEstoqueWorkspace })));
+const ComprasWorkspace = lazy(() => import("@/components/estoque/ComprasWorkspace").then(module => ({ default: module.ComprasWorkspace })));
 const CATEGORIAS = [
   { value: "quimico", label: "Químico" },
   { value: "embalagem", label: "Embalagem" },
@@ -53,7 +53,22 @@ const getStatus = (p: EstoqueProduto) => {
   return { label: "OK", variant: "default" as const };
 };
 
+function StockTabLoading() {
+  return <p role="status" className="py-4 text-sm text-muted-foreground">Carregando estoque…</p>;
+}
+
 export default function Estoque() {
+  const { pathname, search, hash } = useLocation();
+  const inAdmin = pathname === "/admin/estoque";
+  const params = new URLSearchParams(search);
+  if (inAdmin && (params.get("tab") === "compras" || [...params.keys()].some(key => key.startsWith("compra-")))) {
+    params.delete("tab");
+    return <Navigate replace to={{ pathname: "/admin/suprimentos/compras", search: params.toString(), hash }} />;
+  }
+  return <StockWorkspace showPurchases={!inAdmin} />;
+}
+
+function StockWorkspace({ showPurchases }: { showPurchases: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const querySearchTerm = searchParams.get("q") ?? "";
   const [searchTerm, setSearchTerm] = useState(querySearchTerm);
@@ -92,6 +107,7 @@ export default function Estoque() {
     search: deferredSearchTerm,
     category: selectedCategory,
     status: selectedStatus,
+    enabled: activeTab === "insumos",
   });
   const directoryItems = directory?.items ?? [];
   const totalItems = directory?.total ?? 0;
@@ -142,9 +158,9 @@ export default function Estoque() {
   }, [querySearchTerm]);
 
   useEffect(() => {
-    if (isLoading || totalItems === 0 || page <= totalPages) return;
+    if (activeTab !== "insumos" || isLoading || totalItems === 0 || page <= totalPages) return;
     updateDirectoryParams({ page: totalPages });
-  }, [isLoading, page, totalItems, totalPages, updateDirectoryParams]);
+  }, [activeTab, isLoading, page, totalItems, totalPages, updateDirectoryParams]);
 
   const abrirNovo = () => {
     setEditando(null);
@@ -187,12 +203,13 @@ export default function Estoque() {
   };
 
   return (
-    <AppLayout title="Estoque" subtitle="Saldos, movimentações, insumos e compras">
+    <AppLayout title="Estoque" subtitle={showPurchases ? "Saldos, movimentações, insumos e compras" : "Insumos, saldos e movimentações"}>
       <div className="page-shell">
         <PageHeader
           eyebrow="Controle de estoque"
           title="Estoque"
-          description="Consulte saldos, registre movimentações e acompanhe compras de insumos."
+          description={showPurchases ? "Consulte saldos, registre movimentações e acompanhe compras de insumos."
+            : "Cadastre insumos, consulte saldos por local e registre entradas e saídas."}
           actions={activeTab === "insumos" ? (
             <>
               <Button variant="outline" onClick={exportCurrentPage} disabled={directoryItems.length === 0} className="w-full gap-2 sm:w-auto"><Download className="h-4 w-4" />Exportar página</Button>
@@ -209,7 +226,7 @@ export default function Estoque() {
               <TabsTrigger value="insumos" className="page-tab-trigger">Insumos</TabsTrigger>
               <TabsTrigger value="locais" className="page-tab-trigger">Locais e saldos</TabsTrigger>
               <TabsTrigger value="movimentacoes" className="page-tab-trigger">Movimentações</TabsTrigger>
-              <TabsTrigger value="compras" className="page-tab-trigger">Compras</TabsTrigger>
+              {showPurchases && <TabsTrigger value="compras" className="page-tab-trigger">Compras</TabsTrigger>}
             </TabsList>
           </div>
 
@@ -386,9 +403,9 @@ export default function Estoque() {
               </CardContent>
             </Card>
           </TabsContent>
-          <TabsContent value="locais" className="mt-0"><LocaisEstoqueWorkspace /></TabsContent>
-          <TabsContent value="movimentacoes" className="mt-0"><MovimentacoesEstoqueWorkspace /></TabsContent>
-          <TabsContent value="compras" className="mt-0"><ComprasWorkspace /></TabsContent>
+          <TabsContent value="locais" className="mt-0"><Suspense fallback={<StockTabLoading />}><LocaisEstoqueWorkspace /></Suspense></TabsContent>
+          <TabsContent value="movimentacoes" className="mt-0"><Suspense fallback={<StockTabLoading />}><MovimentacoesEstoqueWorkspace /></Suspense></TabsContent>
+          {showPurchases && <TabsContent value="compras" className="mt-0"><Suspense fallback={<StockTabLoading />}><ComprasWorkspace /></Suspense></TabsContent>}
         </Tabs>
       </div>
 

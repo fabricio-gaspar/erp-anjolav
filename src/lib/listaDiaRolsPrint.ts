@@ -1,4 +1,4 @@
-import type { ListaDiaGrupo, ListaDiaTotais } from "@/lib/listaDiaRols";
+import { formatarQuantidades, type ListaDiaGrupo, type ListaDiaTotais } from "@/lib/listaDiaRols";
 import { escapeHtml, openPrintDocument, printDocumentWhenReady } from "@/lib/safePrint";
 
 function formatarData(valor: string | null | undefined): string {
@@ -11,17 +11,19 @@ function formatarMoeda(valor: number): string {
 }
 
 function linhaTotal(
-  grupo: Pick<ListaDiaTotais, "pecas" | "pecasAbertas" | "valorTotal" | "valorAberto">,
+  grupo: Pick<ListaDiaTotais, "quantidades" | "quantidadesAbertas" | "valorTotal" | "valorAberto">,
   comValor: boolean,
   texto: string,
+  valorPago: number,
 ): string {
   const cells = [
-    `<td colspan="5" class="total-label">${escapeHtml(texto)}</td>`,
-    `<td class="numeric">${grupo.pecas}</td>`,
-    `<td class="numeric">${grupo.pecasAbertas}</td>`,
+    `<td colspan="11" class="total-label">${escapeHtml(texto)}</td>`,
+    `<td class="numeric">${escapeHtml(formatarQuantidades(grupo.quantidades))}</td>`,
+    `<td class="numeric">${escapeHtml(formatarQuantidades(grupo.quantidadesAbertas))}</td>`,
   ];
   if (comValor) {
     cells.push(`<td class="numeric">${formatarMoeda(grupo.valorTotal)}</td>`);
+    cells.push(`<td class="numeric">${formatarMoeda(valorPago)}</td>`);
     cells.push(`<td class="numeric">${formatarMoeda(grupo.valorAberto)}</td>`);
   }
   return `<tr class="total-row">${cells.join("")}</tr>`;
@@ -62,12 +64,12 @@ export function criarHtmlListaDia({
   comValor,
 }: ImpressaoListaDiaOptions): string {
   const cabecalhoValores = comValor
-    ? "<th>VLR. TOTAL</th><th>VLR. ABERTO</th>"
+    ? "<th>VLR. TOTAL</th><th>VLR. PAGO</th><th>VLR. ABERTO</th>"
     : "";
   const gruposHtml = grupos.map((grupo) => {
     const linhas = grupo.rols.map((rol) => {
       const valores = comValor
-        ? `<td class="numeric">${formatarMoeda(rol.valorTotal)}</td><td class="numeric">${formatarMoeda(rol.valorAberto)}</td>`
+        ? `<td class="numeric">${formatarMoeda(rol.valorTotal)}</td><td class="numeric">${formatarMoeda(rol.valorPago)}</td><td class="numeric">${formatarMoeda(rol.valorAberto)}</td>`
         : "";
       return `<tr>
         <td>${escapeHtml(rol.numero)}</td>
@@ -75,8 +77,14 @@ export function criarHtmlListaDia({
         <td>${escapeHtml(rol.telefone || "—")}</td>
         <td>${formatarData(rol.dataEntrada)}</td>
         <td>${formatarData(rol.dataPrevisao)}</td>
-        <td class="numeric">${rol.totalPecas}</td>
-        <td class="numeric">${rol.pecasAbertas}</td>
+        <td>${formatarData(rol.dataEntrega)}</td>
+        <td>${escapeHtml(rol.status || "—")}</td>
+        <td>${escapeHtml(rol.statusPagamento || "—")}</td>
+        <td>${escapeHtml(rol.atendenteNome || "Não identificado")}</td>
+        <td>${escapeHtml(rol.statusLogistica || "—")}</td>
+        <td>${escapeHtml([rol.modalidade, rol.endereco].filter(Boolean).join(" · ") || "—")}</td>
+        <td class="numeric">${escapeHtml(formatarQuantidades(rol.quantidades))}</td>
+        <td class="numeric">${escapeHtml(formatarQuantidades(rol.quantidadesAbertas))}</td>
         ${valores}
       </tr>`;
     }).join("");
@@ -84,14 +92,14 @@ export function criarHtmlListaDia({
       ? `DT. ENTRADA: ${formatarData(grupo.titulo)}`
       : `CLIENTE: ${grupo.titulo}`;
     return `<tbody>
-      <tr class="group-row"><td colspan="${comValor ? 9 : 7}">${escapeHtml(textoGrupo)}</td></tr>
+      <tr class="group-row"><td colspan="${comValor ? 16 : 13}">${escapeHtml(textoGrupo)}</td></tr>
       ${linhas}
       ${linhaTotal({
-        pecas: grupo.totalPecas,
-        pecasAbertas: grupo.pecasAbertas,
+        quantidades: grupo.quantidades,
+        quantidadesAbertas: grupo.quantidadesAbertas,
         valorTotal: grupo.valorTotal,
         valorAberto: grupo.valorAberto,
-      }, comValor, "TOTAL DO GRUPO")}
+      }, comValor, "TOTAL DO GRUPO", grupo.rols.reduce((total, rol) => total + rol.valorPago, 0))}
     </tbody>`;
   }).join("");
 
@@ -132,12 +140,18 @@ export function criarHtmlListaDia({
           <th>TELEFONE</th>
           <th>ENTRADA</th>
           <th>PREV. ENTR.</th>
-          <th>PEÇAS</th>
-          <th>ABERTAS</th>
+          <th>ENTREGA REALIZADA</th>
+          <th>ETAPA</th>
+          <th>PAGAMENTO</th>
+          <th>ATENDENTE</th>
+          <th>LOGÍSTICA</th>
+          <th>MODALIDADE E ENDEREÇO</th>
+          <th>QUANTIDADES</th>
+          <th>EM ABERTO</th>
           ${cabecalhoValores}
         </tr></thead>
         ${gruposHtml}
-        <tfoot>${linhaTotal(totais, comValor, "TOTAL GERAL")}</tfoot>
+        <tfoot>${linhaTotal(totais, comValor, "TOTAL GERAL", grupos.flatMap((grupo) => grupo.rols).reduce((total, rol) => total + rol.valorPago, 0))}</tfoot>
       </table>
       <footer>Lista operacional gerada pelo AnjoLav ERP</footer>
     </body>

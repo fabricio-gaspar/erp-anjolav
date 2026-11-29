@@ -1,3 +1,4 @@
+import { BILLING_REPORT_LABELS, type BillingReportModel as TipoRelatorio } from "@/lib/billingReport";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,8 +17,6 @@ interface ClienteConfiguracaoProps {
   clienteId: string | null;
   onSave: () => void;
 }
-
-type TipoRelatorio = "detalhado" | "mapa_pecas" | "mapa_mensal";
 
 const diasSemana = [
   { key: "seg", label: "Seg" },
@@ -120,19 +119,19 @@ const previewComponents: Record<TipoRelatorio, React.FC> = {
 const tiposRelatorio = [
   {
     key: "detalhado" as TipoRelatorio,
-    label: "Relatório Detalhado",
+    label: BILLING_REPORT_LABELS.detalhado,
     description: "Cabeçalho azul, colunas por data/ROL, linha CONTRATO",
     icon: FileText,
   },
   {
     key: "mapa_pecas" as TipoRelatorio,
-    label: "Mapa de Peças",
+    label: BILLING_REPORT_LABELS.mapa_pecas,
     description: "Detalhado por ROL/data de entrada com Q.CLI",
     icon: Table2,
   },
   {
     key: "mapa_mensal" as TipoRelatorio,
-    label: "Mapa Mensal",
+    label: BILLING_REPORT_LABELS.mapa_mensal,
     description: "Matriz com dias do mês e totais",
     icon: Grid,
   },
@@ -322,7 +321,7 @@ export const ClienteConfiguracao = ({ clienteId, onSave }: ClienteConfiguracaoPr
                   type="button"
                   onClick={() => setTipoRelatorio(tipo.key)}
                   className={cn(
-                    "flex flex-col items-start p-4 rounded-lg border-2 text-left transition-all",
+                    "flex flex-col items-start p-4 rounded-lg border-2 text-left transition-colors",
                     isSelected
                       ? "border-primary bg-primary/5"
                       : "border-transparent bg-muted/50 hover:bg-muted hover:border-muted-foreground/20"

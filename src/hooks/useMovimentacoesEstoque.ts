@@ -2,11 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
-const callStockRpc = supabase.rpc as unknown as (
-  name: string,
-  args: Record<string, unknown>,
-) => Promise<{ data: unknown; error: { message?: string } | null }>;
-
 export function useMovimentacoesEstoque() {
   const queryClient = useQueryClient();
 
@@ -21,7 +16,7 @@ export function useMovimentacoesEstoque() {
       estoque_local_id: string;
       idempotency_key: string;
     }) => {
-      const { data, error } = await callStockRpc("registrar_movimentacao_estoque_local", {
+      const { data, error } = await supabase.rpc("registrar_movimentacao_estoque_local", {
         _estoque_produto_id: dados.estoque_produto_id,
         _tipo: dados.tipo,
         _quantidade: dados.quantidade,
@@ -37,6 +32,9 @@ export function useMovimentacoesEstoque() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["estoque_produtos"] });
       queryClient.invalidateQueries({ queryKey: ["stock-directory"] });
+      queryClient.invalidateQueries({ queryKey: ["estoque-locais"] });
+      queryClient.invalidateQueries({ queryKey: ["stock-location-directory"] });
+      queryClient.invalidateQueries({ queryKey: ["stock-location-balance-directory"] });
       queryClient.invalidateQueries({ queryKey: ["movimentacoes_estoque"] });
       queryClient.invalidateQueries({ queryKey: ["stock-movement-directory"] });
       toast.success("Movimentação registrada!");

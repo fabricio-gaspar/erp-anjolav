@@ -412,19 +412,10 @@ export function ConfiguracoesSistema() {
     setStatsStatus("loading");
     setStatsError(false);
     try {
-      type CountResult = { count: number | null; error: { message: string } | null };
-      type CountQuery = PromiseLike<CountResult> & {
-        eq: (column: string, value: string | boolean) => CountQuery;
-        not: (column: string, operator: "in", value: string) => CountQuery;
-      };
-      type CountRelation = {
-        select: (columns: string, options: { count: "exact"; head: true }) => CountQuery;
-      };
-      const fromUntyped = supabase.from as unknown as (table: string) => CountRelation;
-      const countRows = async (table: string, filter?: { column: string; value: string | boolean; operator?: "eq" | "notIn" }) => {
-        let query = fromUntyped(table).select("id", { count: "exact", head: true }).eq("tenant_id", activeTenantId);
+      const countRows = async (table: "clientes" | "ordens_servico" | "motoristas" | "funcionarios" | "produtos", filter?: { column: string; value: string | boolean; operator?: "eq" | "notIn" }) => {
+        let query = supabase.from(table).select("id", { count: "exact", head: true }).eq("tenant_id", activeTenantId);
         if (filter?.operator === "notIn") query = query.not(filter.column, "in", String(filter.value));
-        else if (filter) query = query.eq(filter.column, filter.value);
+        else if (filter) query = query.filter(filter.column, "eq", filter.value);
         const { count, error } = await query;
         if (error) throw error;
         return count ?? 0;

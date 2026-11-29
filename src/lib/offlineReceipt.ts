@@ -44,7 +44,7 @@ export function generateOfflinePdvReceiptHtml(receipt: OfflinePdvReceipt): strin
       <style>
         @page { size: 80mm auto; margin: 0; }
         * { box-sizing: border-box; }
-        body { width: 80mm; margin: 0; padding: 8mm 5mm; color: #111; font: 11px/1.35 Arial, sans-serif; }
+        body { width: 80mm; margin: 0; padding: 8mm 5mm; color: #000; font: 600 11px/1.35 Arial, sans-serif; }
         h1 { margin: 0; text-align: center; font-size: 18px; }
         h2 { margin: 4px 0 8px; text-align: center; font-size: 12px; }
         .warning { margin: 10px 0; border: 2px solid #111; padding: 8px; text-align: center; font-weight: 700; }
@@ -54,7 +54,7 @@ export function generateOfflinePdvReceiptHtml(receipt: OfflinePdvReceipt): strin
         th, td { padding: 4px 0; border-bottom: 1px dotted #aaa; text-align: left; vertical-align: top; }
         th:last-child, td:last-child { text-align: right; }
         td:first-child { width: 54px; }
-        small { display: block; color: #555; font-size: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        small { display: block; color: #000; font-size: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
         .total { display: flex; justify-content: space-between; margin-top: 5px; font-size: 15px; font-weight: 800; }
         .footer { margin-top: 10px; text-align: center; font-size: 9px; }
       </style>
@@ -65,14 +65,14 @@ export function generateOfflinePdvReceiptHtml(receipt: OfflinePdvReceipt): strin
       <div class="warning">SEM INTERNET · AGUARDANDO SINCRONIZAÇÃO<br />Não é documento fiscal nem confirmação de pagamento.</div>
       <div class="section">
         <p><strong>Referência local:</strong> ${escapeHtml(receipt.localReference)}</p>
-        <p><strong>Registrado em:</strong> ${escapeHtml(formatDate(receipt.createdAt))}</p>
+        <p><strong>Data de entrada:</strong> ${escapeHtml(formatDate(receipt.createdAt))}</p>
         <p><strong>Operador:</strong> ${escapeHtml(receipt.operatorName)}</p>
         <p><strong>Operação:</strong> ${receipt.area === "industrial" ? "Industrial" : "Doméstica"}</p>
       </div>
       <div class="section">
         <p><strong>Cliente:</strong> ${escapeHtml(receipt.clientName)}</p>
         ${receipt.clientDocument ? `<p><strong>Documento:</strong> ${escapeHtml(receipt.clientDocument)}</p>` : ""}
-        <p><strong>Previsão:</strong> ${escapeHtml(formatDate(receipt.deliveryDate))}</p>
+        <p><strong>Previsão de entrega:</strong> ${escapeHtml(formatDate(receipt.deliveryDate))}</p>
         <p><strong>Recebimento:</strong> ${receipt.receiptMode === "coleta" ? "Coleta" : "Balcão"}</p>
         <p><strong>Entrega:</strong> ${receipt.deliveryMode === "entrega" ? "Delivery" : "Retirada no balcão"}</p>
       </div>

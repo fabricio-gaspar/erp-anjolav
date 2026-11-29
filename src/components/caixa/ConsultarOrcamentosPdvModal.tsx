@@ -182,7 +182,7 @@ export function ConsultarOrcamentosPdvModal({ area, open, onOpenChange }: Consul
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-[min(1180px,calc(100vw-24px))] max-w-none flex-col gap-0 overflow-hidden p-0">
+      <DialogContent className="flex max-h-[92vh] w-[min(1180px,calc(100%-24px))] max-w-none flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="border-b px-5 py-4 pr-12 text-left sm:px-6">
           <DialogTitle className="flex items-center gap-2 text-lg"><FileText className="h-5 w-5 text-primary" /> Orçamentos salvos <Badge variant="outline">{areaLabel}</Badge></DialogTitle>
           <DialogDescription>Pesquise por código ou cliente e abra a proposta para conferir valores, validade e itens.</DialogDescription>

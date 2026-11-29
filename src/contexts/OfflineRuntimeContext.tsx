@@ -372,7 +372,7 @@ export function OfflineRuntimeProvider({ children }: { children: ReactNode }) {
           type="button"
           onClick={() => setQueueOpen(true)}
           className={cn(
-            "fixed bottom-3 left-1/2 z-[90] flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-4 py-2 text-sm font-bold shadow-2xl backdrop-blur",
+            "fixed bottom-3 left-1/2 z-[90] flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-4 py-2 text-sm font-bold shadow-2xl backdrop-blur",
             reviewCount > 0
               ? "border-red-300 bg-red-700 text-white"
               : !isOperationalOnline

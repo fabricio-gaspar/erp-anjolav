@@ -241,7 +241,7 @@ const ContasPagarContent = () => {
             <Select value={status} onValueChange={(value) => updateFilters({ status: value as PayableStatusFilter })}>
               <SelectTrigger className="min-h-11" aria-label="Filtrar contas por situação"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="todos">Todas as situações</SelectItem><SelectItem value="pendente">Pendentes</SelectItem>
+                <SelectItem value="todos">Todas as situações</SelectItem><SelectItem value="aberto">Em aberto</SelectItem><SelectItem value="pendente">Pendentes</SelectItem>
                 <SelectItem value="parcial">Parciais</SelectItem><SelectItem value="atrasado">Atrasadas</SelectItem>
                 <SelectItem value="pago">Pagas</SelectItem><SelectItem value="cancelado">Canceladas</SelectItem>
               </SelectContent>

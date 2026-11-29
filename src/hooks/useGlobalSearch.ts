@@ -254,7 +254,7 @@ export const useGlobalSearch = (term: string) => {
         if (!allow("lancamento")) return [];
         const { data, error } = await supabase
           .from("lancamentos")
-          .select("id,numero_rol,cliente:clientes(razao_social,nome_fantasia,classificacao)")
+          .select("id,numero_rol,cliente:clientes!tenant_fk_6a87b4aec2bdd5ee5ed1(razao_social,nome_fantasia,classificacao)")
           .filter("tenant_id", "eq", tenantId)
           .ilike("numero_rol", pattern)
           .limit(5);

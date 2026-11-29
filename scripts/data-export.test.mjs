@@ -63,3 +63,17 @@ test("exportação falha se a página for truncada ou ultrapassar o limite", asy
   const oversized = loadExports(() => ({ rows: [], count: 100_001 }));
   await assert.rejects(oversized.exportEntityData(tables[0]), /excede 100000 registros/);
 });
+
+test("a selected export keeps the tenant fixed across pages and records only selected tables", async () => {
+  const tenant = "11111111-1111-4111-8111-111111111111";
+  const calls = [];
+  const { exportAllData } = loadExports((body) => {
+    calls.push(body);
+    return body.operation === "export-manifest" ? contract : { rows: [], count: 0 };
+  });
+  const result = await exportAllData(tenant, ["clientes", "fornecedores", "clientes"]);
+  assert.equal(result.__manifest.tenantId, tenant);
+  assert.deepEqual(Object.keys(result.__manifest.recordCounts), ["clientes", "fornecedores"]);
+  assert.deepEqual(calls.filter(c => c.operation === "export-page").map(c => c.table), ["clientes", "fornecedores"]);
+  assert.ok(calls.every(c => c.expectedTenantId === tenant));
+});

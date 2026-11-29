@@ -24,7 +24,7 @@ import { useClientes } from "@/hooks/useClientes";
 import { useConfiguracoesGerais } from "@/hooks/useConfiguracoesGerais";
 import { useAuth } from "@/contexts/AuthContext";
 import { calcularDistanciaKm } from "@/services/apiServices";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchClientAddresses } from "@/lib/clientAddressCatalog";
 import { useQuery } from "@tanstack/react-query";
 import {
   MapPin,
@@ -55,26 +55,15 @@ const RelatorioProximidade = () => {
   const [filtroDistancia, setFiltroDistancia] = useState<string>("todas");
   const [ordenacao, setOrdenacao] = useState<"asc" | "desc">("asc");
 
-  const { clientes, isLoading: loadingClientes } = useClientes();
+  const { clientes, isLoading: loadingClientes, isError: clientesError } = useClientes();
   const { configuracao, isLoading: loadingConfig } = useConfiguracoesGerais();
   const { activeTenant, session } = useAuth();
 
-  // Buscar todos os endereços de clientes
-  const { data: enderecos, isLoading: loadingEnderecos } = useQuery({
-    queryKey: ["enderecos_clientes_todos", session?.user.id, activeTenant?.id],
-    queryFn: async () => {
-      if (!session?.user.id || !activeTenant?.id) return [];
-      const { data, error } = await supabase
-        .from("enderecos_clientes")
-        .select("*")
-        .filter("tenant_id", "eq", activeTenant.id)
-        .eq("ativo", true)
-        .order("principal", { ascending: false })
-        .order("updated_at", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
-    enabled: Boolean(session?.user.id && activeTenant?.id),
+  const clientIds = useMemo(() => clientes.filter((client) => client.ativo).map((client) => client.id), [clientes]);
+  const { data: enderecos, isLoading: loadingEnderecos, isError: enderecosError } = useQuery({
+    queryKey: ["enderecos_clientes_todos", session?.user.id, activeTenant?.id, clientIds],
+    queryFn: () => fetchClientAddresses(activeTenant!.id, clientIds, true),
+    enabled: Boolean(session?.user.id && activeTenant?.id && clientIds.length),
   });
 
   const empresaLat = configuracao?.endereco_latitude;
@@ -84,8 +73,12 @@ const RelatorioProximidade = () => {
   const clientesComDistancia = useMemo<ClienteComDistancia[]>(() => {
     if (!clientes || !enderecos) return [];
 
+    const principal = new Map<string, (typeof enderecos)[number]>();
+    for (const endereco of enderecos) {
+      if (!principal.has(endereco.cliente_id)) principal.set(endereco.cliente_id, endereco);
+    }
     return clientes.map((cliente) => {
-      const endereco = enderecos.find((e) => e.cliente_id === cliente.id);
+      const endereco = principal.get(cliente.id);
       
       let distancia: number | null = null;
       if (
@@ -343,6 +336,8 @@ const RelatorioProximidade = () => {
           <CardContent>
             {isLoading ? (
               <div className="text-center py-8 text-muted-foreground">Carregando...</div>
+            ) : clientesError || enderecosError ? (
+              <p role="alert">Não foi possível carregar os clientes e seus endereços.</p>
             ) : !empresaLat || !empresaLng ? (
               <div className="text-center py-8">
                 <MapPin className="w-12 h-12 mx-auto text-muted-foreground mb-4" />

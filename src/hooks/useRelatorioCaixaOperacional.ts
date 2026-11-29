@@ -150,7 +150,7 @@ const getOrderRequestType = (order: RawOrder) => {
   return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 };
 
-export function useRelatorioCaixaOperacional(startDate: Date, endDate: Date) {
+export function useRelatorioCaixaOperacional(startDate: Date, endDate: Date, enabled = true) {
   const { activeTenant, session } = useAuth();
   const { activeArea } = useWorkspace();
   const operationType = activeArea === "central" ? null : activeArea === "industrial" ? "industrial" : "domestico";
@@ -162,7 +162,7 @@ export function useRelatorioCaixaOperacional(startDate: Date, endDate: Date) {
 
   return useQuery<CashReportOperationalData>({
     queryKey: ["relatorio-caixa-operacional", activeTenant?.id, session?.user.id, activeArea, startIso, endIso],
-    enabled: Boolean(activeTenant?.id && session?.user.id),
+    enabled: enabled && Boolean(activeTenant?.id && session?.user.id),
     queryFn: async () => {
       if (!activeTenant?.id || !session?.user.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para consultar o relatório");

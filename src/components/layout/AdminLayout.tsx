@@ -1,8 +1,8 @@
-import { Fragment, useMemo } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Building2,
-  ChevronDown,
+  Menu,
   LogOut,
   Moon,
   Sun,
@@ -13,10 +13,10 @@ import { useAdminContext } from "@/contexts/AdminContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useThemeMode } from "@/contexts/ThemeModeContext";
 import { ADMIN_ROUTES, toAdminPermissionRoute } from "@/lib/adminRoutes";
-import { OPERATION_LABELS } from "@/lib/operations";
-import { cn } from "@/lib/utils";
+import { adminScopedHref, legacyAreaFromOperation, OPERATION_LABELS, OPERATION_TYPES } from "@/lib/operations";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useNavigationAccess } from "@/hooks/usePermissoesUsuario";
-import { useOperationalAccessContext } from "@/hooks/useOperationalAccessContext";
+import { useAccessibleWorkspaces } from "@/hooks/useAccessibleWorkspaces";
 
 interface AdminLayoutProps {
   title?: string;
@@ -26,6 +26,11 @@ interface AdminLayoutProps {
 
 export function AdminLayout({ title, subtitle, children }: AdminLayoutProps) {
   const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    mainRef.current?.scrollTo(0, 0);
+  }, [location.pathname]);
+  const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
   const {
     activeTenant,
@@ -37,21 +42,24 @@ export function AdminLayout({ title, subtitle, children }: AdminLayoutProps) {
   } = useAuth();
   const { isDark, toggleMode } = useThemeMode();
   const { canAccessRoute, isLoading: isLoadingAccess } = useNavigationAccess();
-  const operationalAccess = useOperationalAccessContext();
+  const access = useAccessibleWorkspaces();
   const {
     operation,
     setOperation,
   } = useAdminContext();
   const content = children || <Outlet />;
   const displayName = funcionario?.nome || user?.email?.split("@")[0] || "Usuário";
-  const availableOperations = operationalAccess.data?.operations.length
-    ? operationalAccess.data.operations
-    : ["industrial", "domestico"] as const;
+  const availableOperations = OPERATION_TYPES.filter(value => access.areas[legacyAreaFromOperation(value)]);
+  const selectedOperation = operation === "all" || availableOperations.includes(operation) ? operation : "all";
+
+  useEffect(() => {
+    if (access.isSuccess && selectedOperation !== operation) setOperation("all");
+  }, [access.isSuccess, operation, selectedOperation, setOperation]);
 
   const navigation = useMemo(() => {
     const hub = ADMIN_ROUTES.find((route) => route.path === "/admin/relatorios/central");
     const hasHub = !isLoadingAccess && !!hub && canAccessRoute(toAdminPermissionRoute(hub));
-    const consolidatedReports = new Set(["/admin/financeiro/caixas", "/admin/relatorios", "/admin/relatorios/quilometragem"]);
+    const consolidatedReports = new Set(["/admin/relatorios", "/admin/relatorios/quilometragem"]);
     const visible = ADMIN_ROUTES.filter((route) => !route.hiddenFromNavigation && (isLoadingAccess || canAccessRoute(toAdminPermissionRoute(route))) && !(hasHub && consolidatedReports.has(route.path)));
     return visible.reduce<Array<{ section: string; routes: typeof visible }>>((groups, route) => {
       const current = groups.at(-1);
@@ -64,7 +72,7 @@ export function AdminLayout({ title, subtitle, children }: AdminLayoutProps) {
     }, []);
   }, [canAccessRoute, isLoadingAccess]);
 
-  const isActive = (path: string) => location.pathname === path || (path === "/admin/relatorios/central" && ["/admin/financeiro/caixas", "/admin/relatorios", "/admin/relatorios/quilometragem"].includes(location.pathname));
+  const isActive = (path: string) => location.pathname === path || (path === "/admin/relatorios/central" && ["/admin/relatorios", "/admin/relatorios/quilometragem"].includes(location.pathname));
 
   const handleTenantChange = async (tenantId: string) => {
     if (tenantId === activeTenant?.id) return;
@@ -77,24 +85,17 @@ export function AdminLayout({ title, subtitle, children }: AdminLayoutProps) {
     navigate("/login/central", { replace: true });
   };
 
-  const navigationItems = (compact = false) => navigation.map((group) => (
+  const currentSection = ADMIN_ROUTES.find((route) => route.path === location.pathname)?.section;
+  const navigationItems = navigation.map((group) => (
     <Fragment key={group.section}>
-      {!compact && <p className="px-3 pb-1 pt-5 text-[10px] font-black uppercase tracking-[0.16em] text-muted-foreground">{group.section}</p>}
+      <p className="admin-nav-group">{group.section}</p>
       {group.routes.map((route) => {
         const Icon = route.icon;
         return (
-          <Link
-            key={route.path}
-            to={route.path}
-            className={cn(
-              "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition-colors",
-              isActive(route.path)
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              compact && "whitespace-nowrap",
-            )}
-          >
-            <Icon className="h-4 w-4 shrink-0" />
+          <Link key={route.path} to={adminScopedHref(route.path, selectedOperation)}
+            className="admin-nav-link" aria-current={isActive(route.path) ? "page" : undefined}
+            onClick={() => setMenuOpen(false)}>
+            <Icon aria-hidden="true" />
             {route.label}
           </Link>
         );
@@ -104,88 +105,76 @@ export function AdminLayout({ title, subtitle, children }: AdminLayoutProps) {
 
   return (
     <div className="admin-app-shell flex min-h-screen w-full min-w-0 bg-background">
-      <aside className="hidden w-64 shrink-0 border-r bg-card lg:flex lg:flex-col">
-        <div className="flex min-h-16 items-center gap-3 border-b px-5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm shadow-primary/20">
-            <Building2 className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-black">AnjoLav</p>
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">Administração</p>
-          </div>
+      <aside className="admin-rail admin-sidebar">
+        <div className="admin-brand">
+          <Building2 aria-hidden="true" />
+          <div><strong>AnjoLav</strong><span>Administração</span></div>
         </div>
-        <nav aria-label="Navegação administrativa" className="flex-1 overflow-y-auto px-3 pb-5">
-          {navigationItems()}
-        </nav>
-        <div className="border-t p-3 text-xs text-muted-foreground">
-          <p className="truncate font-semibold text-foreground">{displayName}</p>
-          <p className="truncate">{funcionario?.cargo || "Acesso autorizado"}</p>
+        <nav aria-label="Navegação administrativa" className="admin-nav">{navigationItems}</nav>
+        <div className="admin-session">
+          <strong>{displayName}</strong>
+          <span>{funcionario?.cargo || "Acesso autorizado"}</span>
         </div>
       </aside>
-
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur">
-          <div className="flex min-h-16 flex-wrap items-center gap-2 px-3 py-2 sm:px-5">
-            <div className="min-w-0 flex-1 lg:hidden">
-              <p className="truncate text-sm font-black">AnjoLav · Administração</p>
-            </div>
-            <div className="hidden min-w-0 flex-1 lg:block">
-              <p className="truncate text-base font-black">{title || "Painel administrativo"}</p>
-              {subtitle && <p className="truncate text-xs text-muted-foreground">{subtitle}</p>}
-            </div>
-
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:gap-2 lg:flex-none">
-              {activeTenant && (
-                <label className="flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-xs font-semibold">
-                  <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" />
-                  <span className="sr-only">Empresa</span>
-                  <select
-                    aria-label="Empresa ativa"
-                    value={activeTenant.id}
-                    onChange={(event) => void handleTenantChange(event.target.value)}
-                    className="max-w-28 bg-transparent outline-none sm:max-w-44"
-                  >
-                    {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
-                  </select>
-                  {tenants.length > 1 && <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-                </label>
-              )}
-
-              <label className="flex items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-xs font-semibold">
-                <span className="sr-only">Operação</span>
-                <select
-                  aria-label="Operação"
-                  value={operation}
-                  onChange={(event) => setOperation(event.target.value as typeof operation)}
-                  className="max-w-24 bg-transparent outline-none sm:max-w-32"
-                >
-                  <option value="all">Todas</option>
-                  {availableOperations.map((operationType) => (
-                    <option key={operationType} value={operationType}>{OPERATION_LABELS[operationType]}</option>
-                  ))}
-                </select>
-              </label>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-8 w-8"
-                onClick={toggleMode}
-                aria-label={isDark ? "Ativar modo diurno" : "Ativar modo noturno"}
+        <header className="admin-topbar">
+          <div className="admin-topbar-title">
+            <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+              <SheetTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="admin-menu-toggle" aria-label="Abrir menu administrativo">
+                  <Menu aria-hidden="true" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent
+                side="left"
+                className="admin-rail admin-menu-sheet"
+                aria-describedby={undefined}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setMenuOpen(false);
+                  }
+                }}
               >
-                {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </Button>
-              <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={() => void handleSignOut()} aria-label="Sair">
-                <LogOut className="h-4 w-4" />
-              </Button>
+                <SheetTitle className="admin-menu-title">Menu administrativo</SheetTitle>
+                <nav aria-label="Navegação administrativa móvel" className="admin-nav">{navigationItems}</nav>
+              </SheetContent>
+            </Sheet>
+            <div className="min-w-0">
+              <p className="truncate font-semibold">{currentSection || title || "Painel administrativo"}</p>
+              {subtitle && <p className="hidden truncate text-xs text-muted-foreground sm:block">{subtitle}</p>}
             </div>
           </div>
-          <nav aria-label="Navegação administrativa móvel" className="scrollbar-hide flex gap-1 overflow-x-auto border-t px-3 py-2 lg:hidden">
-            {navigationItems(true)}
-          </nav>
+          <div className="admin-context">
+            {activeTenant && (
+              <label className="admin-context-field">
+                <span>Empresa</span>
+                <select aria-label="Empresa ativa" value={activeTenant.id}
+                  onChange={(event) => void handleTenantChange(event.target.value)}>
+                  {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="admin-context-field">
+              <span>Operação</span>
+              <select aria-label="Operação" value={selectedOperation} disabled={!access.isSuccess}
+                onChange={(event) => setOperation(event.target.value as typeof operation)}>
+                <option value="all">Geral</option>
+                {availableOperations.map((type) => <option key={type} value={type}>{OPERATION_LABELS[type]}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="admin-session-actions">
+            <Button type="button" variant="ghost" size="icon" onClick={toggleMode}
+              aria-label={isDark ? "Ativar modo diurno" : "Ativar modo noturno"}>
+              {isDark ? <Sun /> : <Moon />}
+            </Button>
+            <Button type="button" variant="ghost" size="icon" onClick={() => void handleSignOut()} aria-label="Sair">
+              <LogOut />
+            </Button>
+          </div>
         </header>
-        <main className="admin-app-main min-w-0 w-full flex-1 overflow-y-auto p-4 sm:p-6">
+        <main ref={mainRef} className="admin-app-main min-w-0 w-full flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="admin-app-content mx-auto min-h-full w-full max-w-[1920px]">{content}</div>
         </main>
       </div>

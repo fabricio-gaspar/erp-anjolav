@@ -1,3 +1,5 @@
+import { ListaAcessos } from "./ListaAcessos";
+import { ResumoConfiguracao } from "./ResumoConfiguracao";
 import { useCallback, useDeferredValue, useState, useMemo, useEffect, Fragment } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -6,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Select,
@@ -75,11 +76,9 @@ import {
   ChevronRight,
   RotateCcw,
   Undo2,
-  Gift,
 } from "lucide-react";
 import { FichaFuncionarioModal } from "./FichaFuncionarioModal";
 import { FuncionarioFolhaInline } from "./FuncionarioFolhaInline";
-import { BeneficiosCatalogoTab } from "./BeneficiosCatalogoTab";
 import { useFolhaPagamento, useFolhaResumo, useGerarFolhaMes, useFecharFolhaMes } from "@/hooks/useFolhaPagamento";
 import { Lock, Play, Wallet as WalletIcon } from "lucide-react";
 import { 
@@ -289,143 +288,70 @@ function KPICard({ title, value, total, icon, color, alert }: KPICardProps) {
   );
 }
 
-// ===== MAIN COMPONENT =====
-export function ConfiguracoesEquipe() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requestedSection = searchParams.get("equipe");
-  const activeTab = requestedSection === "motoristas" || requestedSection === "veiculos" || requestedSection === "beneficios"
-    ? requestedSection
-    : "funcionarios";
-  const setActiveTab = (section: string) => {
-    const next = new URLSearchParams(searchParams);
-    if (section === "funcionarios") next.delete("equipe");
-    else next.set("equipe", section);
-    setSearchParams(next, { replace: true });
-  };
-  
-  // Funcionários state and hooks
-  const { data: funcionarios = [] } = useFuncionarios({ enabled: activeTab === "motoristas" });
+export function ConfiguracoesUsuarios({ folha = false }: { folha?: boolean }) {
   const createFuncionario = useCreateFuncionario();
   const archiveFuncionario = useArchiveFuncionario();
   const updateFuncionario = useUpdateFuncionario();
   const toggleFuncionarioStatus = useToggleFuncionarioStatus();
-  const { data: employeeSummary } = useEmployeeDirectorySummary();
-  
-  // Motoristas state and hooks
-  const { 
-    createMotorista,
-    updateMotorista,
-    setMotoristaStatus,
-  } = useMotoristas({ enabled: false });
-  const { data: driverSummary, isLoading: loadingMotoristas } = useDriverDirectorySummary();
-  
-  // Veículos state and hooks
-  const { 
-    createVeiculo,
-    updateVeiculo,
-    setVeiculoStatus,
-  } = useVeiculos({ enabled: false });
-  const { data: vehicleSummary } = useVehicleDirectorySummary();
-
-  // KPIs
-  const funcionariosAtivos = employeeSummary?.active ?? 0;
-  const motoristasAtivos = driverSummary?.active ?? 0;
-  const veiculosAtivos = vehicleSummary?.active ?? 0;
-  const cnhVencendo = driverSummary?.licenseAttention ?? 0;
+  const { data: employeeSummary } = useEmployeeDirectorySummary(!folha);
+  const activeEmployeeCount = employeeSummary?.active ?? 0;
 
   return (
-    <div className="space-y-6">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <KPICard
-          title="Funcionários Ativos"
-          value={funcionariosAtivos}
-          total={employeeSummary?.total ?? 0}
-          icon={<Users className="w-6 h-6 text-orange-600" />}
-          color="bg-orange-100"
-        />
-        <KPICard
-          title="Motoristas Ativos"
-          value={motoristasAtivos}
-          total={driverSummary?.total ?? 0}
-          icon={<UserCheck className="w-6 h-6 text-blue-600" />}
-          color="bg-blue-100"
-        />
-        <KPICard
-          title="Veículos Ativos"
-          value={veiculosAtivos}
-          total={vehicleSummary?.total ?? 0}
-          icon={<Car className="w-6 h-6 text-green-600" />}
-          color="bg-green-100"
-        />
-        <KPICard
-          title="CNH em atenção"
-          value={cnhVencendo}
-          total={driverSummary?.total ?? 0}
-          icon={<CreditCard className="w-6 h-6 text-red-600" />}
-          color="bg-red-100"
-        />
-      </div>
+    <div className="space-y-4">
+      {employeeSummary && (
+        <ResumoConfiguracao itens={[
+          { rotulo: folha ? "Funcionários cadastrados" : "Total de usuários", valor: employeeSummary.total },
+          { rotulo: folha ? "Funcionários ativos" : "Usuários ativos", valor: activeEmployeeCount },
+          { rotulo: "Arquivados", valor: employeeSummary.total - activeEmployeeCount },
+        ]} />
+      )}
+      <FuncionariosTab folha={folha} activeEmployeeCount={activeEmployeeCount} createFuncionario={createFuncionario}
+        updateFuncionario={updateFuncionario} archiveFuncionario={archiveFuncionario} toggleStatus={toggleFuncionarioStatus} />
+    </div>
+  );
+}
 
-      {/* Sub-Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4 lg:w-auto lg:inline-flex">
-          <TabsTrigger value="funcionarios" className="gap-2">
-            <Users className="w-4 h-4" />
-            Funcionários
-          </TabsTrigger>
-          <TabsTrigger value="motoristas" className="gap-2">
-            <UserCheck className="w-4 h-4" />
-            Motoristas
-          </TabsTrigger>
-          <TabsTrigger value="veiculos" className="gap-2">
-            <Car className="w-4 h-4" />
-            Veículos
-          </TabsTrigger>
-          <TabsTrigger value="beneficios" className="gap-2">
-            <Gift className="w-4 h-4" />
-            Benefícios
-          </TabsTrigger>
-        </TabsList>
+export function ConfiguracoesMotoristas() {
+  const { data: funcionarios = [] } = useFuncionarios();
+  const { createMotorista, updateMotorista, setMotoristaStatus } = useMotoristas({ enabled: false });
+  const { data: driverSummary, isLoading } = useDriverDirectorySummary();
 
-        <TabsContent value="funcionarios">
-          <FuncionariosTab
-            activeEmployeeCount={funcionariosAtivos}
-            createFuncionario={createFuncionario}
-            updateFuncionario={updateFuncionario}
-            archiveFuncionario={archiveFuncionario}
-            toggleStatus={toggleFuncionarioStatus}
-          />
-        </TabsContent>
+  return (
+    <div className="space-y-4">
+      {driverSummary && (
+        <div className="fleet-metrics">
+          <KPICard title="Motoristas ativos" value={driverSummary.active} total={driverSummary.total}
+            icon={<UserCheck className="h-6 w-6 text-blue-600" />} color="bg-blue-100" />
+          <KPICard title="CNH em atenção" value={driverSummary.licenseAttention} total={driverSummary.total}
+            icon={<CreditCard className="h-6 w-6 text-red-600" />} color="bg-red-100" />
+        </div>
+      )}
+      <MotoristasTab funcionarios={funcionarios} isLoading={isLoading} createMotorista={createMotorista}
+        updateMotorista={updateMotorista} setMotoristaStatus={setMotoristaStatus} />
+    </div>
+  );
+}
 
-        <TabsContent value="motoristas">
-          <MotoristasTab
-            funcionarios={funcionarios}
-            isLoading={loadingMotoristas}
-            createMotorista={createMotorista}
-            updateMotorista={updateMotorista}
-            setMotoristaStatus={setMotoristaStatus}
-          />
-        </TabsContent>
+export function ConfiguracoesVeiculos() {
+  const { createVeiculo, updateVeiculo, setVeiculoStatus } = useVeiculos({ enabled: false });
+  const { data: vehicleSummary } = useVehicleDirectorySummary();
 
-        <TabsContent value="veiculos">
-          <VeiculosTab
-            createVeiculo={createVeiculo}
-            updateVeiculo={updateVeiculo}
-            setVeiculoStatus={setVeiculoStatus}
-          />
-        </TabsContent>
-
-        <TabsContent value="beneficios">
-          <BeneficiosCatalogoTab />
-        </TabsContent>
-      </Tabs>
+  return (
+    <div className="space-y-4">
+      {vehicleSummary && (
+        <div className="max-w-sm">
+          <KPICard title="Veículos ativos" value={vehicleSummary.active} total={vehicleSummary.total}
+            icon={<Car className="h-6 w-6 text-green-600" />} color="bg-green-100" />
+        </div>
+      )}
+      <VeiculosTab createVeiculo={createVeiculo} updateVeiculo={updateVeiculo} setVeiculoStatus={setVeiculoStatus} />
     </div>
   );
 }
 
 // ===== FUNCIONÁRIOS TAB =====
 interface FuncionariosTabProps {
+  folha: boolean;
   activeEmployeeCount: number;
   createFuncionario: ReturnType<typeof useCreateFuncionario>;
   updateFuncionario: ReturnType<typeof useUpdateFuncionario>;
@@ -434,6 +360,7 @@ interface FuncionariosTabProps {
 }
 
 function FuncionariosTab({
+  folha,
   activeEmployeeCount,
   createFuncionario,
   updateFuncionario,
@@ -476,6 +403,7 @@ function FuncionariosTab({
   } = useEmployeeDirectory({
     page,
     pageSize: EMPLOYEE_DIRECTORY_PAGE_SIZE,
+    accountsOnly: !folha,
     search: deferredSearch,
     status: statusFilter,
     department: departmentFilter,
@@ -525,13 +453,13 @@ function FuncionariosTab({
     data: folhasMes = [],
     error: folhasError,
     refetch: refetchFolhas,
-  } = useFolhaPagamento(competencia, visibleEmployeeIds);
+  } = useFolhaPagamento(folha ? competencia : "", visibleEmployeeIds);
   const {
     data: folhaResumo,
     error: folhaResumoError,
     refetch: refetchFolhaResumo,
     isFetching: isFetchingFolhaResumo,
-  } = useFolhaResumo(competencia);
+  } = useFolhaResumo(folha ? competencia : "");
   const gerarFolha = useGerarFolhaMes();
   const fecharFolha = useFecharFolhaMes();
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -698,18 +626,18 @@ function FuncionariosTab({
   };
 
   return (
-    <div className="space-y-4">
+    <div className={folha ? "space-y-4" : "access-management space-y-4"}>
       {/* Collapsible Form */}
       <Collapsible open={isFormOpen} onOpenChange={setIsFormOpen}>
         <Card className="p-4">
           <CollapsibleTrigger asChild>
-            <Button type="button" variant="ghost" className="h-auto w-full justify-between p-0 text-left hover:bg-transparent">
+            <Button type="button" variant="ghost" className="h-auto w-full justify-between whitespace-normal p-0 text-left hover:bg-transparent">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-lg bg-orange-100 flex items-center justify-center">
                   <Plus className="w-5 h-5 text-orange-600" />
                 </div>
                 <div>
-                  <h3 className="font-semibold text-foreground">Novo usuário e funcionário</h3>
+                  <h3 className="font-semibold text-foreground">{folha ? "Novo usuário e funcionário" : "Adicionar usuário"}</h3>
                   <p className="text-sm text-muted-foreground">
                     Vincule à empresa, defina o painel e a senha inicial
                   </p>
@@ -983,7 +911,7 @@ function FuncionariosTab({
       </Collapsible>
 
       {/* Folha do Mês — Barra de Ações */}
-      <Card className="flex flex-col items-stretch gap-3 bg-muted/30 p-3 sm:flex-row sm:flex-wrap sm:items-center">
+      {folha && <Card className="flex flex-col items-stretch gap-3 bg-muted/30 p-3 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <WalletIcon className="w-4 h-4 text-primary" />
           Folha de {competenciaLabel}
@@ -1034,7 +962,7 @@ function FuncionariosTab({
             </Button>
           </div>
         )}
-      </Card>
+      </Card>}
 
       {/* Filters */}
       <Card className="p-4">
@@ -1092,6 +1020,8 @@ function FuncionariosTab({
         ) : (
           <>
             {isFetching && <div className="h-1 w-full animate-pulse bg-primary/60" aria-label="Atualizando funcionários" />}
+            {!folha ? <ListaAcessos registros={funcionarios} empresa={activeTenant?.name || ""} editar={setEditItem}
+              alterarSenha={pessoa => { setPasswordItem(pessoa); setNewPassword(""); }} /> : <>
             <div className="grid gap-3 p-3 md:hidden">
               {funcionarios.map((func) => {
                 const expanded = expandedId === func.id;
@@ -1139,12 +1069,13 @@ function FuncionariosTab({
                 </TableBody>
               </Table>
             </div>
+            </>}
           </>
         )}
 
         {!isLoading && !directoryError && totalEmployees > 0 && (
           <nav className="flex flex-col gap-3 border-t p-4 sm:flex-row sm:items-center sm:justify-between" aria-label="Paginação de funcionários">
-            <p className="text-sm text-muted-foreground">Exibindo <span className="font-semibold text-foreground">{firstVisible}–{lastVisible}</span> de {totalEmployees} funcionários</p>
+            <p className="text-sm text-muted-foreground">Exibindo <span className="font-semibold text-foreground">{firstVisible}–{lastVisible}</span> de {totalEmployees} {folha ? "funcionários" : "usuários"}</p>
             <div className="flex items-center justify-between gap-2 sm:justify-end"><Button type="button" variant="outline" size="sm" onClick={() => updateDirectoryParams({ page: page - 1 })} disabled={page <= 1 || isFetching} aria-label="Página anterior de funcionários"><ChevronLeft className="h-4 w-4" />Anterior</Button><span className="min-w-24 text-center text-sm font-medium">Página {page} de {totalPages}</span><Button type="button" variant="outline" size="sm" onClick={() => updateDirectoryParams({ page: page + 1 })} disabled={page >= totalPages || isFetching} aria-label="Próxima página de funcionários">Próxima<ChevronRight className="h-4 w-4" /></Button></div>
           </nav>
         )}

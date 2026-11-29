@@ -70,7 +70,7 @@ export function useRelatorioFinanceiro(
           valor_total,
           status,
           cliente_id,
-          clientes(razao_social)
+          clientes!tenant_fk_6a87b4aec2bdd5ee5ed1(razao_social)
         `)
         .gte("data_lancamento", inicioStr)
         .lte("data_lancamento", fimStr)
@@ -218,7 +218,7 @@ export function useRelatorioFinanceiro(
         .select(`
           cliente_id,
           valor_total,
-          clientes(razao_social)
+          clientes!tenant_fk_6a87b4aec2bdd5ee5ed1(razao_social)
         `)
         .gte("data_lancamento", inicioStr)
         .lte("data_lancamento", fimStr);

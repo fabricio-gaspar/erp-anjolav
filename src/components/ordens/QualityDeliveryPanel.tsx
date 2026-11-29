@@ -40,16 +40,27 @@ interface ResolutionDraft {
   reason: string;
 }
 
+type DeliveryItem = Pick<ItemOrdemServico, "id" | "quantidade" | "posicao_prateleira" | "quantidade_aprovada" | "quantidade_retida" | "quantidade_retrabalho" | "quantidade_entregue"> & {
+  produto?: { nome: string; unidade?: string | null };
+};
+
 interface QualityDeliveryPanelProps {
   orderId: string;
-  items: ItemOrdemServico[];
+  items: DeliveryItem[];
   paymentStatus?: string | null;
   paymentCondition?: string | null;
 }
 
 const quantity = (value: number | string | null | undefined) => Number(value || 0);
-const formatQuantity = (value: number, unit?: string) =>
+const formatQuantity = (value: number, unit?: string | null) =>
   `${Number.isInteger(value) ? value : value.toLocaleString("pt-BR", { maximumFractionDigits: 3 })} ${unit || "un."}`;
+
+function availableForDelivery(item: DeliveryItem) {
+  const positioned = Boolean(item.posicao_prateleira?.trim()) && !quantity(item.quantidade_retida) && !quantity(item.quantidade_retrabalho);
+  const approved = quantity(item.quantidade_aprovada);
+  const releasable = positioned ? Math.max(approved, quantity(item.quantidade)) : approved;
+  return Math.max(0, releasable - quantity(item.quantidade_entregue));
+}
 
 export function QualityDeliveryPanel({
   orderId,
@@ -86,7 +97,7 @@ export function QualityDeliveryPanel({
       acc.rework += rework;
       acc.delivered += delivered;
       acc.pendingQuality += Math.max(total - approved - retained - rework, 0);
-      acc.availableDelivery += Math.max(approved - delivered, 0);
+      acc.availableDelivery += availableForDelivery(item);
       return acc;
     },
     { total: 0, approved: 0, retained: 0, rework: 0, delivered: 0, pendingQuality: 0, availableDelivery: 0 },
@@ -117,7 +128,7 @@ export function QualityDeliveryPanel({
   const openDelivery = () => {
     setDeliveryDraft(Object.fromEntries(items.map((item) => [
       item.id,
-      String(Math.max(quantity(item.quantidade_aprovada) - quantity(item.quantidade_entregue), 0) || ""),
+      String(availableForDelivery(item) || ""),
     ])));
     setReceiverName("");
     setReceiverDocument("");
@@ -217,14 +228,14 @@ export function QualityDeliveryPanel({
     try {
       const selectedItems = items.flatMap((item) => {
         const selected = quantity(deliveryDraft[item.id]);
-        const available = Math.max(quantity(item.quantidade_aprovada) - quantity(item.quantidade_entregue), 0);
+        const available = availableForDelivery(item);
         if (selected > available + 0.0005) {
           throw new Error(`A entrega de ${item.produto?.nome || "um item"} excede o disponível.`);
         }
         return selected > 0 ? [{ item_id: item.id, quantidade: selected }] : [];
       });
-      if (!receiverName.trim()) {
-        toast.error("Informe quem recebeu.");
+      if (receiverName.trim().length < 2) {
+        toast.error("Informe o nome de quem recebeu, com pelo menos dois caracteres.");
         return;
       }
       if (selectedItems.length === 0) {
@@ -332,7 +343,7 @@ export function QualityDeliveryPanel({
           {[
             ["Total", totals.total],
             ["Aguardando qualidade", totals.pendingQuality],
-            ["Aprovado", totals.approved],
+            ["Disponível para entregar", totals.availableDelivery],
             ["Retido", totals.retained],
             ["Retrabalho", totals.rework],
             ["Entregue", totals.delivered],
@@ -592,14 +603,14 @@ export function QualityDeliveryPanel({
       <Dialog open={deliveryOpen} onOpenChange={setDeliveryOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Registrar entrega dos itens aprovados</DialogTitle>
+            <DialogTitle>Registrar entrega dos itens liberados</DialogTitle>
             <DialogDescription>
               Informe somente o que saiu agora. O restante continuará no pedido.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             {items.map((item) => {
-              const available = Math.max(quantity(item.quantidade_aprovada) - quantity(item.quantidade_entregue), 0);
+              const available = availableForDelivery(item);
               if (available <= 0) return null;
               return (
                 <div key={item.id} className="grid items-end gap-3 rounded-lg border p-3 sm:grid-cols-[1fr_160px]">
@@ -625,11 +636,11 @@ export function QualityDeliveryPanel({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="receiver-name">Quem recebeu *</Label>
-                <Input id="receiver-name" value={receiverName} onChange={(event) => setReceiverName(event.target.value)} />
+                <Input maxLength={160} id="receiver-name" value={receiverName} onChange={(event) => setReceiverName(event.target.value)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="receiver-document">Documento</Label>
-                <Input id="receiver-document" value={receiverDocument} onChange={(event) => setReceiverDocument(event.target.value)} />
+                <Input maxLength={40} id="receiver-document" value={receiverDocument} onChange={(event) => setReceiverDocument(event.target.value)} />
               </div>
             </div>
             <div className="space-y-1.5">

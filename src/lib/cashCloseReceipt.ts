@@ -3,6 +3,7 @@ import { escapeHtml } from "@/lib/safePrint";
 export interface CashCloseReceiptData {
   identifier: string;
   operator: string;
+  closingOperator?: string;
   openedAt: string | null;
   closedAt: string;
   openingFloat: number;
@@ -74,7 +75,8 @@ export function generateCashCloseReceiptHTML(data: CashCloseReceiptData): string
       <body>
         <h1>FECHAMENTO DE CAIXA</h1>
         <div class="subtitle">Relatório interno · ${escapeHtml(data.identifier)}</div>
-        <div class="line"><span>Operador</span><strong>${escapeHtml(data.operator || "—")}</strong></div>
+        <div class="line"><span>Aberto por</span><strong>${escapeHtml(data.operator || "—")}</strong></div>
+        ${data.closingOperator ? `<div class="line"><span>Fechado por</span><strong>${escapeHtml(data.closingOperator)}</strong></div>` : ""}
         <div class="line"><span>Abertura</span><span>${escapeHtml(dateTime(data.openedAt))}</span></div>
         <div class="line"><span>Fechamento</span><span>${escapeHtml(dateTime(data.closedAt))}</span></div>
 

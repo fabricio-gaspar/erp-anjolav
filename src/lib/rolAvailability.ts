@@ -1,10 +1,14 @@
 interface AvailabilityItem {
   ordemId: string;
   disponivel: boolean;
+  pendenciaQualidade?: boolean;
 }
 
 /** Readiness must consider the complete ROL, never just the visible filtered rows. */
-export function isRolReadyForNotification(items: readonly AvailabilityItem[], orderId: string): boolean {
-  const orderItems = items.filter((item) => item.ordemId === orderId);
-  return orderItems.length > 0 && orderItems.every((item) => item.disponivel);
+export function readyOrdersById(items: readonly AvailabilityItem[]): Map<string, boolean> {
+  const readiness = new Map<string, boolean>();
+  for (const item of items) {
+    readiness.set(item.ordemId, item.disponivel && !item.pendenciaQualidade && readiness.get(item.ordemId) !== false);
+  }
+  return readiness;
 }

@@ -180,7 +180,7 @@ export function ConfiguracoesEtiquetas() {
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="settings-label-grid">
           <Skeleton className="h-[280px]" />
           <Skeleton className="h-[280px]" />
         </div>
@@ -368,7 +368,7 @@ export function ConfiguracoesEtiquetas() {
       )}
 
       {/* Footer Actions */}
-      <div className="flex justify-between">
+      <div className="settings-print-actions">
         <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
           <DialogTrigger asChild>
             <Button variant="outline">
@@ -401,7 +401,7 @@ export function ConfiguracoesEtiquetas() {
           </DialogContent>
         </Dialog>
 
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={handleReset}>
             <RotateCcw className="w-4 h-4 mr-2" />
             Restaurar Padrão

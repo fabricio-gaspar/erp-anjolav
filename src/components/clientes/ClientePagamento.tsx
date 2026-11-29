@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Check, Info, Loader2, Building2, MessageSquare, CalendarDays } from "lucide-react";
-import { useConfiguracaoPagamentoCliente } from "@/hooks/useClientes";
+import { useClienteById, useConfiguracaoPagamentoCliente } from "@/hooks/useClientes";
 import { usePermissaoModulo } from "@/hooks/usePermissoesUsuario";
 import { useConfiguracoesFiscaisOperacionais, useDescricoesServicosFiscais } from "@/hooks/useConfiguracoesFiscais";
 import { toast } from "sonner";
@@ -13,7 +13,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import {
   PAYMENT_CONDITION_LABELS, PAYMENT_METHOD_LABELS, BILLING_FREQUENCY_LABELS,
-  parseCustomerPaymentTerms, customerPaymentTermsToConfig, customerPaymentMethodError,
+  parseCustomerPaymentTerms, customerPaymentTermsToConfig, customerPaymentMethodError, industrialClosingDescription,
   type PaymentCondition, type PreferredPaymentMethod, type BillingFrequency,
 } from "@/lib/customerPaymentTerms";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,6 +34,7 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
   const commercialPermission = usePermissaoModulo("alterar_condicoes_comerciais");
   const canManageCommercialTerms = commercialPermission.allowed && !commercialPermission.isLoading && !commercialPermission.isError;
   const { configuracao, isLoading, isError, refetch, upsertConfiguracao } = useConfiguracaoPagamentoCliente(clienteId);
+  const { data: customer } = useClienteById(clienteId);
   const { data: activeContract } = useContratoCliente(clienteId);
   const { configuracoes: configuracoesFiscais, isLoading: isLoadingFiscal } = useConfiguracoesFiscaisOperacionais();
   const { descricoes, isLoading: isLoadingDescricoes } = useDescricoesServicosFiscais();
@@ -43,6 +44,7 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
   const [tipoFechamento, setTipoFechamento] = useState<BillingFrequency>("avulso");
   const [diaFechamento, setDiaFechamento] = useState<number | null>(null);
   const [dataBase, setDataBase] = useState<string>("");
+  const [prazoEmDias, setPrazoEmDias] = useState<number | null>(null);
   const [diaVencimento, setDiaVencimento] = useState<number>(10);
   const [cnpjEmissorId, setCnpjEmissorId] = useState<string>("");
   const [descricaoNfId, setDescricaoNfId] = useState<string>("");
@@ -61,6 +63,7 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
     setDiaFechamento(terms.closingDay);
     setDataBase(terms.baseDate ?? "");
     setDiaVencimento(terms.dueDay ?? 10);
+    setPrazoEmDias(current?.prazo_apos_emissao_dias ?? null);
     setCnpjEmissorId(current?.cnpj_emissor_id || "");
     setDescricaoNfId(current?.descricao_nf_id || "");
     setListarItensDetalhados(current?.listar_itens_detalhados !== false);
@@ -101,8 +104,9 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
         cliente_id: clienteId,
         ...customerPaymentTermsToConfig({
           condition: condicao, conditionConfigured: true, preferredMethod: formaPagamento,
-          frequency: tipoFechamento, closingDay: diaFechamento, dueDay: diaVencimento, baseDate: dataBase || null,
+          frequency: tipoFechamento, closingDay: diaFechamento, dueDay: prazoEmDias === null ? diaVencimento : null, baseDate: dataBase || null,
         }),
+        prazo_apos_emissao_dias: condicao === "faturado" ? prazoEmDias : null,
         cnpj_emissor_id: cnpjEmissorId || null,
         descricao_nf_id: descricaoNfId || null,
         listar_itens_detalhados: listarItensDetalhados,
@@ -213,6 +217,7 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
             {(tipoFechamento === "mensal" || tipoFechamento === "quinzenal") && <>
               <Label htmlFor="cliente-dia-fechamento">Dia de fechamento</Label>
                 <Input disabled={!canEditPaymentTerms || isSaving} id="cliente-dia-fechamento" type="number" min={1} max={tipoFechamento === "quinzenal" ? 16 : 31} step={1} value={diaFechamento ?? ""} onChange={(event) => setDiaFechamento(event.target.value === "" ? null : Number(event.target.value))} />
+              {customer?.classificacao === "industrial" && <p className="text-xs text-muted-foreground">{industrialClosingDescription(tipoFechamento, diaFechamento)}</p>}
             </>}
             {(tipoFechamento === "a_cada_10_dias" || tipoFechamento === "a_cada_20_dias") && <>
               <Label htmlFor="cliente-data-base">Início do primeiro ciclo</Label>
@@ -224,7 +229,19 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
           {/* Dia de Vencimento — Estilo calendário */}
           <Card className="border-border/50">
             <CardContent className="pt-3 pb-3 px-3">
-              <div className="flex items-center gap-2 mb-2">
+              {(customer?.classificacao === "industrial" || prazoEmDias !== null) && <div className="mb-3 space-y-2">
+                <Label htmlFor="cliente-prazo-emissao">Vencimento da fatura</Label>
+                <Select disabled={!canEditPaymentTerms || isSaving} value={prazoEmDias?.toString() ?? "fixo"}
+                  onValueChange={value => setPrazoEmDias(value === "fixo" ? null : Number(value))}>
+                  <SelectTrigger id="cliente-prazo-emissao"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="fixo">Dia fixo do mês</SelectItem>
+                    <SelectItem value="15">15 dias corridos após a emissão</SelectItem>
+                    <SelectItem value="30">30 dias corridos após a emissão</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>}
+              {prazoEmDias === null && <><div className="flex items-center gap-2 mb-2">
                 <CalendarDays className="w-3.5 h-3.5 text-primary" />
                 <label className="text-xs font-medium text-foreground">Dia de Vencimento</label>
               </div>
@@ -247,7 +264,7 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
               </div>
               <p className="text-xs text-muted-foreground mt-2">
                 Dia de vencimento de referência: <span className="font-semibold text-foreground">{diaVencimento}</span>. Confira a data ao realizar o faturamento.
-              </p>
+              </p></>}
             </CardContent>
           </Card>
 
@@ -383,8 +400,10 @@ const ClientePagamentoForm = ({ clienteId, onBack, onSave }: ClientePagamentoPro
               </span>
             </div>
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Dia de Vencimento:</span>
-              <span className="font-medium text-primary">Dia {diaVencimento}</span>
+              <span className="text-muted-foreground">Vencimento da fatura</span>
+              <span className="font-medium text-primary">
+                {prazoEmDias === null ? `Dia ${diaVencimento}` : `${prazoEmDias} dias corridos após a emissão`}
+              </span>
             </div>
           </>}
           <Separator className="my-2" />

@@ -67,6 +67,7 @@ export function CancelarFaturaModal({ fatura, open, onOpenChange }: CancelarFatu
             <Label htmlFor="invoice-cancel-reason">Motivo do cancelamento *</Label>
             <Textarea
               id="invoice-cancel-reason"
+              maxLength={500}
               value={motivo}
               onChange={(event) => setMotivo(event.target.value)}
               placeholder="Descreva por que esta fatura deve ser cancelada"
@@ -74,7 +75,7 @@ export function CancelarFaturaModal({ fatura, open, onOpenChange }: CancelarFatu
               rows={4}
               required
             />
-            <p className="text-xs text-muted-foreground">Mínimo de 5 caracteres. O motivo fica no histórico de auditoria.</p>
+            <p className="text-xs text-muted-foreground">De 5 a 500 caracteres. O motivo fica no histórico de auditoria.</p>
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button type="button" variant="outline" className="min-h-11" onClick={() => onOpenChange(false)}>
