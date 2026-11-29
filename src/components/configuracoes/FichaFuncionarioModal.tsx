@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StateSelect } from "@/components/ui/state-select";
 import { CurrencyInput } from "@/components/ui/currency-input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -180,7 +181,7 @@ export function FichaFuncionarioModal({ funcionario, open, onOpenChange }: Props
                 <div className="col-span-2"><Label>Complemento</Label><Input value={form.endereco?.complemento || ""} onChange={(e) => setEnd("complemento", e.target.value)} /></div>
                 <div><Label>Bairro</Label><Input value={form.endereco?.bairro || ""} onChange={(e) => setEnd("bairro", e.target.value)} /></div>
                 <div><Label>Cidade</Label><Input value={form.endereco?.cidade || ""} onChange={(e) => setEnd("cidade", e.target.value)} /></div>
-                <div><Label>UF</Label><Input maxLength={2} value={form.endereco?.uf || ""} onChange={(e) => setEnd("uf", e.target.value.toUpperCase())} /></div>
+                <div><Label htmlFor="employee-address-state">UF</Label><StateSelect id="employee-address-state" value={form.endereco?.uf || ""} onValueChange={(value) => setEnd("uf", value)} /></div>
               </div>
             </TabsContent>
 

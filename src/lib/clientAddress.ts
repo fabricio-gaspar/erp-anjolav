@@ -1,3 +1,5 @@
+import { IBGE_STATES } from "@/lib/ibgeStates";
+
 export const CLIENT_ADDRESS_TYPES = [
   "principal",
   "coleta",
@@ -68,7 +70,7 @@ export function validateClientAddressDraft(draft: ClientAddressDraft): ClientAdd
   }
   if (!normalized.street) fieldErrors.street = "Informe o logradouro.";
   if (!normalized.city) fieldErrors.city = "Informe a cidade.";
-  if (normalized.state.length !== 2) fieldErrors.state = "Informe uma UF válida.";
+  if (!IBGE_STATES.some((state) => state.value === normalized.state)) fieldErrors.state = "Selecione uma UF válida.";
   const hasLatitude = normalized.latitude !== null;
   const hasLongitude = normalized.longitude !== null;
   if (hasLatitude !== hasLongitude) {

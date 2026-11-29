@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { StateSelect } from "@/components/ui/state-select";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
@@ -765,7 +766,7 @@ function RouteEventDialog({ state, onOpenChange }: { state: { stop: ParadaRota; 
               <div className="space-y-2"><Label>Logradouro</Label><Input value={address.logradouro || ""} onChange={(event) => setAddress({ ...address, logradouro: event.target.value })} /></div>
               <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label>Número</Label><Input value={address.numero || ""} onChange={(event) => setAddress({ ...address, numero: event.target.value })} /></div><div className="space-y-2"><Label>CEP</Label><Input value={address.cep || ""} onChange={(event) => setAddress({ ...address, cep: event.target.value })} /></div></div>
               <div className="space-y-2"><Label>Bairro</Label><Input value={address.bairro || ""} onChange={(event) => setAddress({ ...address, bairro: event.target.value })} /></div>
-              <div className="grid grid-cols-[1fr_90px] gap-3"><div className="space-y-2"><Label>Cidade</Label><Input value={address.cidade || ""} onChange={(event) => setAddress({ ...address, cidade: event.target.value })} /></div><div className="space-y-2"><Label>UF</Label><Input maxLength={2} value={address.uf || ""} onChange={(event) => setAddress({ ...address, uf: event.target.value.toUpperCase() })} /></div></div>
+              <div className="grid grid-cols-[1fr_90px] gap-3"><div className="space-y-2"><Label>Cidade</Label><Input value={address.cidade || ""} onChange={(event) => setAddress({ ...address, cidade: event.target.value })} /></div><div className="space-y-2"><Label htmlFor="route-address-state">UF</Label><StateSelect id="route-address-state" value={address.uf || ""} onValueChange={(value) => setAddress({ ...address, uf: value })} /></div></div>
               <div className="space-y-2"><Label>Justificativa</Label><Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Motivo da correção" /></div>
             </>
           )}

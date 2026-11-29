@@ -432,7 +432,7 @@ const Clientes = () => {
                     {clientes.map((cliente) => (
                       <TableRow key={cliente.id} className={cn("hover:bg-slate-50/50 border-b border-slate-100 transition-colors", isPdvClientWorkspace && selectedClienteId === cliente.id && "pdv-client-table-row--selected")}>
                         <TableCell className="py-3 px-3">
-                          <span className={cn("inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-tight", isPdvClientWorkspace ? "pdv-client-code" : "bg-amber-50 text-amber-700 border border-amber-100/50")}>
+                          <span className={cn("inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-tight", cliente.classificacao === "industrial" ? "bg-amber-100 text-amber-800 border border-amber-200" : "bg-blue-100 text-blue-800 border border-blue-200")}>
                             {getOperacaoLabel(cliente.classificacao)}
                           </span>
                         </TableCell>

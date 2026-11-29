@@ -4,6 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StateSelect } from "@/components/ui/state-select";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -653,11 +654,11 @@ export function ConfiguracoesGeral({ section }: { section: ConfiguracoesGeralSec
                 />
               </div>
               <div>
-                <Label className="text-xs text-muted-foreground">UF</Label>
-                <Input
-                  placeholder="SP"
+                <Label htmlFor="company-address-state" className="text-xs text-muted-foreground">UF</Label>
+                <StateSelect
+                  id="company-address-state"
                   value={enderecoData.uf}
-                  onChange={(e) => handleEnderecoChange("uf", e.target.value)}
+                  onValueChange={(value) => handleEnderecoChange("uf", value)}
                 />
               </div>
             </div>

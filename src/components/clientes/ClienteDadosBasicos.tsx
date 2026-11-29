@@ -672,7 +672,7 @@ export const ClienteDadosBasicos = ({
                       ? "default"
                       : "outline"
                   }
-                  className="h-11"
+                  className={classificationConfirmed && effectiveClassification === "industrial" ? "h-11 bg-amber-700 text-white hover:bg-amber-800" : "h-11"}
                   aria-pressed={classificationConfirmed && effectiveClassification === "industrial"}
                   onClick={() => changeClassification("industrial")}
                   disabled={activeArea !== "central" || isBusy}

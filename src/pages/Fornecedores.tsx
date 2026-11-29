@@ -25,6 +25,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StateSelect } from "@/components/ui/state-select";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -839,7 +840,7 @@ export default function Fornecedores() {
                 </div>
                 <div>
                   <Label htmlFor="supplier-state">UF</Label>
-                  <Input id="supplier-state" value={address.uf || ""} onChange={event => updateAddress("uf", event.target.value)} maxLength={2} className="mt-1 text-base md:text-sm" />
+                  <StateSelect id="supplier-state" value={address.uf || ""} onValueChange={value => updateAddress("uf", value)} className="mt-1 text-base md:text-sm" />
                 </div>
               </div>
             </section>

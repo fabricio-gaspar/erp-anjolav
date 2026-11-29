@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { StateSelect } from "@/components/ui/state-select";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -364,7 +365,7 @@ export function ConfiguracoesFiscal() {
             <div className="space-y-1.5"><Label htmlFor="fiscal-number">Número *</Label><Input id="fiscal-number" value={form.numero} onChange={(event) => setField("numero", event.target.value)} /></div>
             <div className="space-y-1.5"><Label htmlFor="fiscal-district">Bairro *</Label><Input id="fiscal-district" value={form.bairro} onChange={(event) => setField("bairro", event.target.value)} /></div>
             <div className="space-y-1.5"><Label htmlFor="fiscal-city">Cidade *</Label><Input id="fiscal-city" value={form.cidade} onChange={(event) => setField("cidade", event.target.value)} /></div>
-            <div className="space-y-1.5"><Label htmlFor="fiscal-state">UF *</Label><Input id="fiscal-state" maxLength={2} value={form.uf} onChange={(event) => setField("uf", event.target.value.toUpperCase())} /></div>
+            <div className="space-y-1.5"><Label htmlFor="fiscal-state">UF *</Label><StateSelect id="fiscal-state" value={form.uf} onValueChange={(value) => setField("uf", value)} /></div>
             <div className="space-y-1.5"><Label htmlFor="fiscal-zip">CEP *</Label><Input id="fiscal-zip" inputMode="numeric" value={form.cep} onChange={(event) => setField("cep", event.target.value)} /></div>
             <div className="space-y-1.5"><Label htmlFor="fiscal-ibge">Código IBGE *</Label><Input id="fiscal-ibge" inputMode="numeric" maxLength={7} value={form.codigoMunicipioIbge} onChange={(event) => setField("codigoMunicipioIbge", event.target.value)} /></div>
           </div>
