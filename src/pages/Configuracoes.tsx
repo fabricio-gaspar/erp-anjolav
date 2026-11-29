@@ -176,11 +176,6 @@ const Configuracoes = () => {
     navigate({ pathname, search: next.toString(), hash }, { state, preventScrollReset: true });
   };
 
-  const selectSection = (value: string) => {
-    const section = sections.find(item => item.value === value);
-    if (section && section !== activeSection) selectModule(section.tabs[0].value);
-  };
-
   const renderTabContent = (value: string) => {
     switch (value) {
       case "funcionarios": return <ConfiguracoesUsuarios folha />;
@@ -233,39 +228,28 @@ const Configuracoes = () => {
       <div className="page-shell admin-settings" data-section={activeSection.value}>
         <nav className="settings-crumb" aria-label="Caminho"><Link to={settingsPath}>Configurações</Link><ChevronRight size={14} /><span aria-current="page">{activeSection.title}</span></nav>
         <header className="settings-section-heading"><SectionIcon aria-hidden="true" /><div><h1>{activeSection.title}</h1><p>{descriptions[activeSection.value]}</p></div></header>
-        <Tabs value={activeSection.value} onValueChange={selectSection} activationMode="manual">
-          {activeSection.value !== "acessos" && <TabsList className="settings-areas" aria-label="Áreas de configuração">
-            {sections.map(({ value, title, icon: Icon }) => (
-              <TabsTrigger key={value} value={value} className="settings-area">
-                <Icon aria-hidden="true" /><span>{title}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>}
-          {sections.map(section => (
-            <TabsContent key={section.value} value={section.value} className="settings-area-panel">
-              {section.tabs.length === 1 ? (
-                <div className="settings-module-panel" data-module={section.tabs[0].value}>
-                  {modulePanel(section.tabs[0].value)}
-                </div>
-              ) : (
-                <Tabs value={activeTab} onValueChange={selectModule} activationMode="manual">
-                  <TabsList className="settings-modules" aria-label={`Módulos de ${section.title}`}>
-                    {section.tabs.map(({ value, label, icon: Icon }) => (
-                      <TabsTrigger key={value} value={value} className="settings-module">
-                        <Icon aria-hidden="true" />{label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                  {section.tabs.map(tab => (
-                    <TabsContent key={tab.value} value={tab.value} className="settings-module-panel" data-module={tab.value}>
-                      {modulePanel(tab.value)}
-                    </TabsContent>
-                  ))}
-                </Tabs>
-              )}
-            </TabsContent>
-          ))}
-        </Tabs>
+        <div className="settings-area-panel">
+          {activeSection.tabs.length === 1 ? (
+            <div className="settings-module-panel" data-module={activeSection.tabs[0].value}>
+              {modulePanel(activeSection.tabs[0].value)}
+            </div>
+          ) : (
+            <Tabs value={activeTab} onValueChange={selectModule} activationMode="manual">
+              <TabsList className="settings-modules" aria-label={`Módulos de ${activeSection.title}`}>
+                {activeSection.tabs.map(({ value, label, icon: Icon }) => (
+                  <TabsTrigger key={value} value={value} className="settings-module">
+                    <Icon aria-hidden="true" />{label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              {activeSection.tabs.map(tab => (
+                <TabsContent key={tab.value} value={tab.value} className="settings-module-panel" data-module={tab.value}>
+                  {modulePanel(tab.value)}
+                </TabsContent>
+              ))}
+            </Tabs>
+          )}
+        </div>
       </div>
     </AppLayout>
   );
