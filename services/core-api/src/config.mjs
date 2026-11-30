@@ -1,0 +1,106 @@
+import fs from "node:fs";
+
+function fail(message) {
+  throw new Error(`Configuração da API inválida: ${message}`);
+}
+
+function integer(value, fallback, { min, max, name }) {
+  const candidate = value === undefined || value === "" ? fallback : Number.parseInt(value, 10);
+  if (!Number.isInteger(candidate) || candidate < min || candidate > max) {
+    fail(`${name} deve estar entre ${min} e ${max}.`);
+  }
+  return candidate;
+}
+
+function boolean(value, fallback, name) {
+  if (value === undefined || value === "") return fallback;
+  if (["1", "true", "yes"].includes(value.toLowerCase())) return true;
+  if (["0", "false", "no"].includes(value.toLowerCase())) return false;
+  fail(`${name} deve ser true ou false.`);
+}
+
+function secretFromEnvironment(environment, name) {
+  const inline = environment[name]?.trim();
+  const path = environment[`${name}_FILE`]?.trim();
+  if (inline && path) fail(`${name} e ${name}_FILE não podem ser usados ao mesmo tempo.`);
+  if (inline) return inline;
+  if (!path) return null;
+
+  try {
+    const secret = fs.readFileSync(path, "utf8").trim();
+    if (!secret) fail(`${name}_FILE está vazio.`);
+    return secret;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Configuração")) throw error;
+    fail(`${name}_FILE não pôde ser lido.`);
+  }
+}
+
+function requiredSecret(environment, name, minLength = 32) {
+  const value = secretFromEnvironment(environment, name);
+  if (!value || value.length < minLength) fail(`${name} deve ter ao menos ${minLength} caracteres.`);
+  return value;
+}
+
+function origin(value, name) {
+  try {
+    const parsed = new URL(value);
+    if (!["https:", "http:"].includes(parsed.protocol)) fail(`${name} precisa usar HTTP ou HTTPS.`);
+    return parsed.origin;
+  } catch {
+    fail(`${name} não é uma URL válida.`);
+  }
+}
+
+function originSet(value, fallback) {
+  const raw = value?.trim() || fallback;
+  if (!raw) fail("CORS_ORIGINS ou APP_ORIGIN deve ser informado.");
+  return new Set(raw.split(",").map((item) => origin(item.trim(), "CORS_ORIGINS")));
+}
+
+export function loadConfig(environment = process.env) {
+  const appEnvironment = (environment.ANJOLAV_APP_ENV || environment.NODE_ENV || "development").trim().toLowerCase();
+  if (!["development", "test", "production"].includes(appEnvironment)) {
+    fail("ANJOLAV_APP_ENV deve ser development, test ou production.");
+  }
+
+  const databaseUrl = requiredSecret(environment, "DATABASE_URL", 24);
+  if (!/^postgres(?:ql)?:\/\//i.test(databaseUrl)) fail("DATABASE_URL deve usar PostgreSQL.");
+
+  const appOrigin = origin(environment.APP_ORIGIN || "http://localhost:5173", "APP_ORIGIN");
+  const cookieSecure = boolean(environment.COOKIE_SECURE, appEnvironment === "production", "COOKIE_SECURE");
+  if (appEnvironment === "production" && !cookieSecure) fail("produção exige COOKIE_SECURE=true.");
+  if (cookieSecure && appOrigin.startsWith("http://")) fail("COOKIE_SECURE exige APP_ORIGIN HTTPS.");
+
+  const mfaEncryptionKey = Buffer.from(requiredSecret(environment, "MFA_ENCRYPTION_KEY", 43), "base64");
+  if (mfaEncryptionKey.length !== 32) fail("MFA_ENCRYPTION_KEY deve ser uma chave Base64 de 32 bytes.");
+
+  const deliveryMode = (environment.AUTH_TOKEN_DELIVERY || "disabled").trim().toLowerCase();
+  if (!["disabled", "console"].includes(deliveryMode)) {
+    fail("AUTH_TOKEN_DELIVERY deve ser disabled ou console.");
+  }
+  if (appEnvironment === "production" && deliveryMode === "console") {
+    fail("produção não permite AUTH_TOKEN_DELIVERY=console.");
+  }
+
+  return Object.freeze({
+    appEnvironment,
+    appOrigin,
+    authTokenDelivery: deliveryMode,
+    authTokenPepper: requiredSecret(environment, "AUTH_TOKEN_PEPPER"),
+    cookieSecure,
+    corsOrigins: originSet(environment.CORS_ORIGINS, appOrigin),
+    databaseSsl: boolean(environment.DATABASE_SSL, false, "DATABASE_SSL"),
+    databaseUrl,
+    dbPoolMax: integer(environment.DB_POOL_MAX, 8, { min: 1, max: 24, name: "DB_POOL_MAX" }),
+    dbStatementTimeoutMs: integer(environment.DB_STATEMENT_TIMEOUT_MS, 8_000, { min: 500, max: 60_000, name: "DB_STATEMENT_TIMEOUT_MS" }),
+    dbLockTimeoutMs: integer(environment.DB_LOCK_TIMEOUT_MS, 2_000, { min: 100, max: 30_000, name: "DB_LOCK_TIMEOUT_MS" }),
+    jwtAccessSecret: requiredSecret(environment, "JWT_ACCESS_SECRET"),
+    mfaEncryptionKey,
+    port: integer(environment.PORT, 8080, { min: 1, max: 65_535, name: "PORT" }),
+    refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),
+    requestBodyLimitBytes: integer(environment.REQUEST_BODY_LIMIT_BYTES, 65_536, { min: 1_024, max: 1_048_576, name: "REQUEST_BODY_LIMIT_BYTES" }),
+    requestTimeoutMs: integer(environment.REQUEST_TIMEOUT_MS, 15_000, { min: 1_000, max: 60_000, name: "REQUEST_TIMEOUT_MS" }),
+    trustProxy: boolean(environment.TRUST_PROXY, false, "TRUST_PROXY"),
+  });
+}

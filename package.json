@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "preview": "vite preview --configLoader runner",
     "test": "node --test",
+    "test:core-api": "npm --prefix services/core-api test",
     "test:e2e": "playwright test",
     "check:database": "node scripts/check-supabase-integration.mjs",
     "check:auth": "node scripts/check-local-mfa.mjs",
@@ -22,7 +23,7 @@
     "check:postgres-migrations": "node scripts/check-postgres-migrations.mjs",
     "db:migrate": "node scripts/postgres/migrate.mjs",
     "preflight:production": "node scripts/production-preflight.mjs",
-    "check": "npm run typecheck && npm test && npm run lint && npm run check:edge && npm run check:postgres-migrations && npm run check:performance"
+    "check": "npm run typecheck && npm test && npm run test:core-api && npm run lint && npm run check:edge && npm run check:postgres-migrations && npm run check:performance"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

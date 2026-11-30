@@ -1,0 +1,214 @@
+import { randomUUID } from "node:crypto";
+import http from "node:http";
+import net from "node:net";
+import { ApiError } from "./auth-service.mjs";
+
+function json(response, status, body, headers = {}) {
+  if (response.writableEnded) return;
+  const payload = JSON.stringify(body);
+  response.writeHead(status, {
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-resource-policy": "same-origin",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    ...headers,
+  });
+  response.end(payload);
+}
+
+function cookieValue(request, name) {
+  const prefix = `${name}=`;
+  for (const item of String(request.headers.cookie || "").split(";")) {
+    const value = item.trim();
+    if (value.startsWith(prefix)) return decodeURIComponent(value.slice(prefix.length));
+  }
+  return null;
+}
+
+function refreshCookie(value, config, maxAge = 30 * 24 * 60 * 60) {
+  const parts = [
+    `anjolav_refresh=${encodeURIComponent(value || "")}`,
+    "Path=/v1/auth",
+    "HttpOnly",
+    "SameSite=Strict",
+    `Max-Age=${Math.max(0, maxAge)}`,
+  ];
+  if (config.cookieSecure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function requestMeta(request, config) {
+  let ip = request.socket.remoteAddress || null;
+  if (config.trustProxy) {
+    const forwarded = String(request.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    if (net.isIP(forwarded)) ip = forwarded;
+  }
+  if (ip?.startsWith("::ffff:")) ip = ip.slice(7);
+  return {
+    ip: ip && net.isIP(ip) ? ip : null,
+    userAgent: typeof request.headers["user-agent"] === "string" ? request.headers["user-agent"] : null,
+  };
+}
+
+async function body(request, limit) {
+  const contentType = String(request.headers["content-type"] || "").toLowerCase();
+  if (!contentType.includes("application/json")) throw new ApiError(415, "json_required", "Envie dados no formato JSON.");
+  const chunks = [];
+  let received = 0;
+  for await (const chunk of request) {
+    received += chunk.length;
+    if (received > limit) throw new ApiError(413, "payload_too_large", "A requisição excede o limite permitido.");
+    chunks.push(chunk);
+  }
+  if (received === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
+    return parsed;
+  } catch {
+    throw new ApiError(400, "invalid_json", "JSON inválido.");
+  }
+}
+
+function bearer(request) {
+  const value = String(request.headers.authorization || "");
+  const match = value.match(/^Bearer\s+(.+)$/i);
+  if (!match) throw new ApiError(401, "authentication_required", "Entre novamente para continuar.");
+  return match[1];
+}
+
+function sessionResponse(response, status, session, config) {
+  const { refreshToken, ...data } = session;
+  json(response, status, { data }, { "set-cookie": refreshCookie(refreshToken, config) });
+}
+
+function authenticationResponse(response, status, result, config, { clearRefresh = false } = {}) {
+  if (result && typeof result.refreshToken === "string") {
+    sessionResponse(response, status, result, config);
+    return;
+  }
+  const headers = clearRefresh ? { "set-cookie": refreshCookie(null, config, 0) } : {};
+  json(response, status, { data: result }, headers);
+}
+
+function originAllowed(request, response, config) {
+  const origin = request.headers.origin;
+  if (!origin) return true;
+  if (!config.corsOrigins.has(origin)) {
+    json(response, 403, { error: { code: "origin_not_allowed", message: "Origem não autorizada." } });
+    return false;
+  }
+  response.setHeader("access-control-allow-origin", origin);
+  response.setHeader("access-control-allow-credentials", "true");
+  response.setHeader("vary", "Origin");
+  return true;
+}
+
+function createRateLimiter({ max, windowMs }) {
+  const attempts = new Map();
+  return (key, now = Date.now()) => {
+    if (attempts.size > 10_000) {
+      for (const [candidate, entry] of attempts) {
+        if (entry.resetAt <= now) attempts.delete(candidate);
+      }
+    }
+    const previous = attempts.get(key);
+    const entry = !previous || previous.resetAt <= now ? { count: 0, resetAt: now + windowMs } : previous;
+    entry.count += 1;
+    attempts.set(key, entry);
+    return entry.count <= max ? null : Math.max(1, Math.ceil((entry.resetAt - now) / 1_000));
+  };
+}
+
+function routeKey(request, url) {
+  return `${request.method || "GET"} ${url.pathname}`;
+}
+
+export function createApiServer({ auth, config, pool, logger = console }) {
+  const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
+  const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
+
+  return http.createServer(async (request, response) => {
+    const requestId = randomUUID();
+    const url = new URL(request.url || "/", "http://core-api.local");
+    const startedAt = Date.now();
+    response.setHeader("x-request-id", requestId);
+    request.setTimeout(config.requestTimeoutMs, () => {
+      json(response, 408, { error: { code: "request_timeout", message: "A requisição demorou demais." } });
+      request.destroy();
+    });
+
+    try {
+      if (!originAllowed(request, response, config)) return;
+      if (request.method === "OPTIONS") {
+        response.writeHead(204, {
+          "access-control-allow-headers": "Authorization, Content-Type, X-Request-Id",
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-max-age": "600",
+        });
+        response.end();
+        return;
+      }
+
+      const key = routeKey(request, url);
+      const meta = requestMeta(request, config);
+      if (key === "GET /healthz") {
+        json(response, 200, { status: "ok" });
+      } else if (key === "GET /readyz") {
+        await pool.query("select 1");
+        json(response, 200, { status: "ready" });
+      } else if (key === "POST /v1/auth/login") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const retryAfter = loginRate(`${meta.ip || "unknown"}:${String(payload.login || "").toLowerCase().slice(0, 254)}`);
+        if (retryAfter) throw new ApiError(429, "too_many_attempts", `Tente novamente em ${retryAfter} segundos.`);
+        authenticationResponse(response, 200, await auth.login({ ...payload, request: meta }), config, { clearRefresh: true });
+      } else if (key === "POST /v1/auth/refresh") {
+        sessionResponse(response, 200, await auth.refresh({ refreshToken: cookieValue(request, "anjolav_refresh"), request: meta }), config);
+      } else if (key === "POST /v1/auth/logout") {
+        await auth.logout({ accessToken: bearer(request), refreshToken: cookieValue(request, "anjolav_refresh"), request: meta });
+        json(response, 200, { data: { ok: true } }, { "set-cookie": refreshCookie(null, config, 0) });
+      } else if (key === "POST /v1/auth/logout-all") {
+        await auth.logout({ accessToken: bearer(request), request: meta, all: true });
+        json(response, 200, { data: { ok: true } }, { "set-cookie": refreshCookie(null, config, 0) });
+      } else if (key === "GET /v1/auth/context") {
+        json(response, 200, { data: await auth.context(bearer(request)) });
+      } else if (key === "POST /v1/auth/activate") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        authenticationResponse(response, 200, await auth.activate({ ...payload, request: meta }), config, { clearRefresh: true });
+      } else if (key === "POST /v1/auth/password/reset/request") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        json(response, 202, { data: await auth.requestPasswordReset({ ...payload, request: meta }) });
+      } else if (key === "POST /v1/auth/password/reset") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        authenticationResponse(response, 200, await auth.resetPassword({ ...payload, request: meta }), config, { clearRefresh: true });
+      } else if (key === "POST /v1/auth/password/change") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        sessionResponse(response, 200, await auth.changePassword({ ...payload, accessToken: bearer(request), request: meta }), config);
+      } else if (key === "POST /v1/auth/mfa/enroll") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const accessToken = String(request.headers.authorization || "").startsWith("Bearer ") ? bearer(request) : null;
+        json(response, 200, { data: await auth.startMfaEnrollment({ accessToken, challengeToken: payload.challengeToken, request: meta }) });
+      } else if (key === "POST /v1/auth/mfa/verify") {
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const retryAfter = mfaRate(`${meta.ip || "unknown"}:${String(payload.challengeToken || "").slice(0, 80)}`);
+        if (retryAfter) throw new ApiError(429, "too_many_attempts", `Tente novamente em ${retryAfter} segundos.`);
+        authenticationResponse(response, 200, await auth.verifyMfa({ ...payload, request: meta }), config, { clearRefresh: true });
+      } else {
+        throw new ApiError(404, "not_found", "Rota não encontrada.");
+      }
+    } catch (error) {
+      const known = error instanceof ApiError;
+      const status = known ? error.status : 503;
+      const bodyError = known
+        ? { code: error.code, message: error.message }
+        : { code: "service_unavailable", message: "Serviço temporariamente indisponível." };
+      if (!known) logger.error?.("api_request_error", { requestId, route: routeKey(request, url), code: error?.code, message: error?.message });
+      json(response, status, { error: bodyError });
+    } finally {
+      logger.info?.("api_request", { requestId, route: routeKey(request, url), status: response.statusCode, durationMs: Date.now() - startedAt });
+    }
+  });
+}

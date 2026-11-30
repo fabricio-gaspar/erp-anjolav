@@ -2,6 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
+import globals from "globals";
 
 export default [
   { ignores: ["dist/**", "node_modules/**", "supabase/functions/**", "coverage/**", "playwright-report/**", "test-results/**"] },
@@ -10,6 +11,12 @@ export default [
     ...config,
     files: ["**/*.{ts,tsx}"],
   })),
+  {
+    files: ["services/core-api/**/*.{js,mjs}"],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
   {
     files: ["**/*.{ts,tsx}"],
     plugins: { "react-hooks": reactHooks, "react-refresh": reactRefresh },

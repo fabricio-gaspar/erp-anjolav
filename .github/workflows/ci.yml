@@ -16,7 +16,7 @@ jobs:
       postgres:
         image: postgres:17-bookworm
         env:
-          POSTGRES_DB: anjolav_dev
+          POSTGRES_DB: anjolav_core_api_test
           POSTGRES_PASSWORD: ci-only-not-a-secret
           POSTGRES_USER: anjolav_owner
         ports:
@@ -34,16 +34,26 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Install core API dependencies
+        run: npm --prefix services/core-api ci --ignore-scripts
       - name: Validate PostgreSQL migration contract
         run: npm run check:postgres-migrations
       - name: Apply PostgreSQL migrations in a clean PostgreSQL 17 instance
         env:
           ANJOLAV_DATABASE_ENV: dev
           ANJOLAV_MIGRATION_ACTOR: github-actions-ci
-          DATABASE_URL: postgresql://anjolav_owner:ci-only-not-a-secret@127.0.0.1:5432/anjolav_dev
+          DATABASE_URL: postgresql://anjolav_owner:ci-only-not-a-secret@127.0.0.1:5432/anjolav_core_api_test
         run: |
           npm run db:migrate
           npm run db:migrate -- --check
+      - name: Validate core API against PostgreSQL RLS
+        env:
+          CORE_API_INTEGRATION_TEST: "1"
+          CORE_API_TEST_DISPOSABLE: "1"
+          CORE_API_TEST_DATABASE_URL: postgresql://anjolav_owner:ci-only-not-a-secret@127.0.0.1:5432/anjolav_core_api_test
+        run: npm run test:core-api
+      - name: Build core API image
+        run: docker build --tag anjolav/core-api:ci --file services/core-api/Dockerfile .
       - name: Validate source and build
         run: npm run preflight:production
       - name: Install test browser

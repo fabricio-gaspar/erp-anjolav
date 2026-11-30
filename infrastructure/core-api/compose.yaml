@@ -1,0 +1,72 @@
+# API própria do AnjoLav. Use um arquivo .env privado por ambiente, fora do Git.
+# A porta fica apenas em loopback; um proxy HTTPS controlado é a única entrada externa.
+name: anjolav-api-${ANJOLAV_ENV:?defina_dev_ou_main}
+
+services:
+  core-api:
+    build:
+      context: ../..
+      dockerfile: services/core-api/Dockerfile
+    image: anjolav/core-api:${ANJOLAV_API_IMAGE_TAG:-local}
+    container_name: anjolav-${ANJOLAV_ENV}-api
+    restart: unless-stopped
+    environment:
+      ANJOLAV_APP_ENV: ${ANJOLAV_APP_ENV:?defina_development_ou_production}
+      APP_ORIGIN: ${APP_ORIGIN:?informe_a_origem_do_frontend}
+      AUTH_TOKEN_DELIVERY: ${AUTH_TOKEN_DELIVERY:-disabled}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:?informe_as_origens_permitidas}
+      DATABASE_SSL: "false"
+      DATABASE_URL_FILE: /run/secrets/database_url
+      DB_LOCK_TIMEOUT_MS: ${DB_LOCK_TIMEOUT_MS:-2000}
+      DB_POOL_MAX: ${DB_POOL_MAX:-8}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-8000}
+      JWT_ACCESS_SECRET_FILE: /run/secrets/jwt_access_secret
+      MFA_ENCRYPTION_KEY_FILE: /run/secrets/mfa_encryption_key
+      REFRESH_TOKEN_PEPPER_FILE: /run/secrets/refresh_token_pepper
+      AUTH_TOKEN_PEPPER_FILE: /run/secrets/auth_token_pepper
+      PORT: "8080"
+      REQUEST_BODY_LIMIT_BYTES: ${REQUEST_BODY_LIMIT_BYTES:-65536}
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-15000}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+    ports:
+      - "127.0.0.1:${ANJOLAV_API_HOST_PORT:-18080}:8080"
+    networks:
+      - anjolav_internal
+    secrets:
+      - auth_token_pepper
+      - database_url
+      - jwt_access_secret
+      - mfa_encryption_key
+      - refresh_token_pepper
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "${API_CPU_LIMIT:-0.50}"
+          memory: ${API_MEMORY_LIMIT:-256M}
+        reservations:
+          memory: ${API_MEMORY_RESERVATION:-96M}
+
+networks:
+  anjolav_internal:
+    external: true
+    name: ${ANJOLAV_DOCKER_NETWORK:?informe_a_rede_docker_do_ambiente}
+
+secrets:
+  auth_token_pepper:
+    file: ${AUTH_TOKEN_PEPPER_FILE:?informe_o_arquivo_do_segredo_de_tokens}
+  database_url:
+    file: ${DATABASE_URL_FILE:?informe_o_arquivo_da_url_postgresql}
+  jwt_access_secret:
+    file: ${JWT_ACCESS_SECRET_FILE:?informe_o_arquivo_do_segredo_jwt}
+  mfa_encryption_key:
+    file: ${MFA_ENCRYPTION_KEY_FILE:?informe_o_arquivo_da_chave_mfa}
+  refresh_token_pepper:
+    file: ${REFRESH_TOKEN_PEPPER_FILE:?informe_o_arquivo_do_pepper_de_refresh}
