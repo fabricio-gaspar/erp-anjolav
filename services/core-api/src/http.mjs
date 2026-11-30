@@ -127,9 +127,10 @@ function routeKey(request, url) {
   return `${request.method || "GET"} ${url.pathname}`;
 }
 
-export function createApiServer({ auth, customers, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, files = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
+  let activeFileReads = 0;
 
   return http.createServer(async (request, response) => {
     const requestId = randomUUID();
@@ -189,6 +190,41 @@ export function createApiServer({ auth, customers, config, pool, logger = consol
           term: payload.term,
         });
         json(response, 200, { data: result });
+      } else if (key === "POST /v1/files/read") {
+        const accessToken = bearer(request);
+        if (!files) throw new ApiError(503, "files_unavailable", "Leitura de arquivos indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const names = Object.keys(payload);
+        if (names.length !== 2 || !Object.hasOwn(payload, "bucket") || !Object.hasOwn(payload, "path") ||
+            typeof payload.bucket !== "string" || typeof payload.path !== "string") {
+          throw new ApiError(400, "invalid_request", "Referência de arquivo inválida.");
+        }
+        // Limit simultaneous file-service reads; slow responses still consume resources.
+        if (activeFileReads >= 4) throw new ApiError(429, "too_many_file_reads", "Tente novamente mais tarde.");
+        activeFileReads++;
+        try {
+          const data = await files.read({ accessToken, bucket: payload.bucket, path: payload.path });
+          if (!Buffer.isBuffer(data) || data.length > 8 * 1024 * 1024) throw new Error("Invalid file response");
+          if (!response.writableEnded && !response.destroyed) {
+            response.writeHead(200, {
+              "cache-control": "no-store, private",
+              "content-type": "application/octet-stream",
+              "content-disposition": "attachment",
+              "content-length": data.length,
+              "content-security-policy": "sandbox; default-src 'none'",
+              "cross-origin-resource-policy": "same-origin",
+              "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "DENY",
+            });
+            response.end(data);
+          }
+        } catch (error) {
+          if (error?.code === "storage_access_denied" && error?.status === 403) {
+            throw new ApiError(403, "storage_access_denied", "Acesso ao arquivo negado.");
+          }
+          throw error;
+        } finally { activeFileReads--; }
       } else if (key === "POST /v1/auth/activate") {
         const payload = await body(request, config.requestBodyLimitBytes);
         authenticationResponse(response, 200, await auth.activate({ ...payload, request: meta }), config, { clearRefresh: true });
@@ -219,7 +255,13 @@ export function createApiServer({ auth, customers, config, pool, logger = consol
       const bodyError = known
         ? { code: error.code, message: error.message }
         : { code: "service_unavailable", message: "Serviço temporariamente indisponível." };
-      if (!known) logger.error?.("api_request_error", { requestId, route: routeKey(request, url), code: error?.code, message: error?.message });
+      if (!known) {
+        const route = routeKey(request, url);
+        // Filesystem/database errors may contain private object references.
+        logger.error?.("api_request_error", route === "POST /v1/files/read"
+          ? { requestId, route, code: error?.code }
+          : { requestId, route, code: error?.code, message: error?.message });
+      }
       json(response, status, { error: bodyError });
     } finally {
       logger.info?.("api_request", { requestId, route: routeKey(request, url), status: response.statusCode, durationMs: Date.now() - startedAt });

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 function fail(message) {
   throw new Error(`Configuração da API inválida: ${message}`);
@@ -64,6 +65,13 @@ export function loadConfig(environment = process.env) {
     fail("ANJOLAV_APP_ENV deve ser development, test ou production.");
   }
 
+  // Optional and explicitly restricted to non-production environments.
+  const privateFilesDirectory = environment.ANJOLAV_PRIVATE_FILES_DIR?.trim() || null;
+  if (privateFilesDirectory && (appEnvironment === "production" ||
+      !path.isAbsolute(privateFilesDirectory) || privateFilesDirectory.includes("\0"))) {
+    fail("ANJOLAV_PRIVATE_FILES_DIR exige caminho absoluto em ambiente não produtivo.");
+  }
+
   const databaseUrl = requiredSecret(environment, "DATABASE_URL", 24);
   if (!/^postgres(?:ql)?:\/\//i.test(databaseUrl)) fail("DATABASE_URL deve usar PostgreSQL.");
 
@@ -97,6 +105,7 @@ export function loadConfig(environment = process.env) {
     dbLockTimeoutMs: integer(environment.DB_LOCK_TIMEOUT_MS, 2_000, { min: 100, max: 30_000, name: "DB_LOCK_TIMEOUT_MS" }),
     jwtAccessSecret: requiredSecret(environment, "JWT_ACCESS_SECRET"),
     mfaEncryptionKey,
+    privateFilesDirectory,
     port: integer(environment.PORT, 8080, { min: 1, max: 65_535, name: "PORT" }),
     refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),
     requestBodyLimitBytes: integer(environment.REQUEST_BODY_LIMIT_BYTES, 65_536, { min: 1_024, max: 1_048_576, name: "REQUEST_BODY_LIMIT_BYTES" }),

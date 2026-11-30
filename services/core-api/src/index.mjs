@@ -2,6 +2,8 @@ import process from "node:process";
 import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
 import { createCustomerService } from "./customer-service.mjs";
+import { createFileService } from "./file-service.mjs";
+import { createObjectStore } from "./object-store.mjs";
 import { createPool } from "./database.mjs";
 import { createApiServer } from "./http.mjs";
 
@@ -9,7 +11,13 @@ const config = loadConfig();
 const pool = createPool(config);
 const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
-const server = createApiServer({ auth, customers, config, pool });
+// Fail startup if an explicitly enabled private store is unsafe or unavailable.
+const files = config.privateFilesDirectory
+  ? createFileService({ authService: auth, objectStore: await createObjectStore({
+      directory: config.privateFilesDirectory, maxObjectBytes: 8 * 1024 * 1024,
+    }) })
+  : null;
+const server = createApiServer({ auth, customers, files, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

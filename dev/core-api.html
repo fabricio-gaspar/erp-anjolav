@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Diagnóstico local · API AnjoLav</title>
+  <style>
+    :root { font: 16px/1.5 system-ui, sans-serif; color: #142c43; background: #f1f5f8; }
+    body { margin: 0; } main { max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    section { background: white; border: 1px solid #d4dfe8; border-radius: 10px; padding: 1.25rem; margin: 1rem 0; }
+    h1, h2 { line-height: 1.2; } h1 { font-size: 1.75rem; } h2 { font-size: 1.2rem; margin-top: 0; }
+    label { display: block; font-weight: 600; margin-top: .75rem; }
+    input, select { box-sizing: border-box; width: 100%; padding: .55rem; border: 1px solid #a9bbc9; border-radius: 5px; font: inherit; }
+    button { margin: .75rem .5rem 0 0; padding: .55rem .9rem; border: 0; border-radius: 5px; background: #164f77; color: white; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: wait; } pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #edf3f7; padding: .8rem; border-radius: 5px; }
+    .note { color: #455f72; } [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Diagnóstico local da API</h1>
+  <p class="note">Uso isolado em DEV com dados fictícios. Mantenha somente uma aba aberta para evitar conflitos na renovação da sessão.</p>
+  <p id="status" role="status" aria-live="polite">Inicializando…</p>
+  <div id="diagnostic" hidden>
+    <section>
+      <h2>Autenticação</h2>
+      <p id="api-origin" class="note"></p>
+      <form id="login-form">
+        <label for="login">Login</label><input id="login" required autocomplete="off" />
+        <label for="password">Senha</label><input id="password" type="password" required autocomplete="off" />
+        <button type="submit">Entrar</button>
+      </form>
+      <div id="mfa" hidden>
+        <p id="mfa-message"></p>
+        <button type="button" id="enroll" hidden>Preparar autenticador</button>
+        <pre id="mfa-secret" hidden></pre>
+        <form id="mfa-form">
+          <label for="mfa-code">Código do autenticador</label>
+          <input id="mfa-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+          <button type="submit">Confirmar código</button>
+        </form>
+      </div>
+      <button type="button" id="refresh">Renovar sessão</button>
+      <button type="button" id="context" disabled>Consultar contexto</button>
+      <button type="button" id="logout" disabled>Encerrar sessão</button>
+      <pre id="auth-output" hidden></pre>
+    </section>
+    <section>
+      <h2>Buscar clientes</h2>
+      <form id="search-form">
+        <label for="tenant">ID da empresa</label><input id="tenant" required autocomplete="off" />
+        <label for="area">Área</label><select id="area"><option value="residencial">Residencial</option><option value="industrial">Industrial</option></select>
+        <label for="term">Termo</label><input id="term" required maxlength="120" autocomplete="off" />
+        <button id="search" type="submit" disabled>Pesquisar</button>
+      </form>
+      <pre id="search-output" hidden></pre>
+    </section>
+  </div>
+</main>
+<script type="module" src="./core-api.ts"></script>
+</body>
+</html>
