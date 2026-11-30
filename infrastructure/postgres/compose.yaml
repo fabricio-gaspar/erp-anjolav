@@ -1,0 +1,56 @@
+# PostgreSQL isolado para cada ambiente AnjoLav.
+# Copie .env.example para um arquivo privado fora do repositório e informe os caminhos
+# absolutos dos secrets. Nunca exponha portas PostgreSQL para a Internet.
+name: anjolav-${ANJOLAV_ENV:?defina_dev_ou_main}
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    container_name: anjolav-${ANJOLAV_ENV}-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: anjolav_${ANJOLAV_ENV}
+      POSTGRES_USER: anjolav_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --data-checksums
+    command:
+      - postgres
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - shared_preload_libraries=''
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U anjolav_owner -d anjolav_${ANJOLAV_ENV}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+      - app_password
+    networks:
+      - database
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPU_LIMIT:-0.50}"
+          memory: ${POSTGRES_MEMORY_LIMIT:-768M}
+        reservations:
+          memory: ${POSTGRES_MEMORY_RESERVATION:-256M}
+
+volumes:
+  postgres_data:
+    name: anjolav_${ANJOLAV_ENV}_data
+
+networks:
+  database:
+    name: anjolav_${ANJOLAV_ENV}_net
+    internal: true
+
+secrets:
+  postgres_password:
+    file: ${POSTGRES_PASSWORD_FILE:?informe_o_arquivo_de_senha_do_owner}
+  app_password:
+    file: ${APP_PASSWORD_FILE:?informe_o_arquivo_de_senha_da_aplicacao}
