@@ -82,3 +82,14 @@ para conectar a API, publicar ou alterar produção. Repositório de referência
   dentro do limite global decidido pelo usuário. Nenhum teste funcional foi
   executado na preparação. Os arquivos também não foram aplicados ao clone.
 
+
+## Ensaio na VPS em 30/11/2026
+
+Em um container PostgreSQL sem rede, a cópia recebeu a quarentena das 177 funções
+com verificação das definições e, depois, as políticas de contexto e busca. Um
+ensaio em transação revertida com empresas, cliente e operador fictícios retornou
+um cliente autorizado e nenhum resultado para outra empresa ou área. A primeira
+tentativa do ensaio falhou porque um identificador fictício já existia; a segunda
+usou identificadores distintos e passou. Isso não verifica a API HTTP, arquivos,
+as 167 funções restantes nem os fluxos do ERP. Nenhuma mudança foi aplicada ao
+banco de produção ou à cópia integrada ligada à API.
