@@ -1,0 +1,13 @@
+# Optional DEV-only override. The base Compose file remains unchanged.
+# The source must already exist, be private and be owned by the container UID.
+services:
+  core-api:
+    environment:
+      ANJOLAV_PRIVATE_FILES_DIR: /var/lib/anjolav/private-files
+    volumes:
+      - type: bind
+        source: ${ANJOLAV_DEV_PRIVATE_FILES_DIR:?informe_o_diretorio_privado_dev}
+        target: /var/lib/anjolav/private-files
+        read_only: true
+        bind:
+          create_host_path: false

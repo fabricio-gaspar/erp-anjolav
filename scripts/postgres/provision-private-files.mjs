@@ -5,9 +5,11 @@
 //   --destination /absolute/private-store-dir --socket /absolute/pg-socket-dir \
 //   --port 5432 --database local_copy --user local_reader
 //
-// {"version":1,"objects":[{"objectId":"uuid","tenantId":"uuid",
+// {"version":2,"objects":[{"objectId":"uuid","tenantId":"uuid",
 // "bucket":"order-attachments","path":"tenant/order/avaria/file.jpg",
-// "sha256":"64 lowercase hex chars","sizeBytes":123,"source":"copy-1"}]}
+// "sha256":"64 lowercase hex chars","sizeBytes":123,"source":"copy-1",
+// "objectVersion":"version from storage.objects, or null"}]}
+// Legacy version 1 is accepted, but cannot verify storage.objects.version.
 // All UUIDs are canonical lowercase v1-v5 UUIDs; path examples use UUIDs.
 // The manifest and copies must be produced by a trusted export from the same
 // frozen local database snapshot. A digest proves integrity, not provenance.
@@ -109,22 +111,26 @@ async function readPrivate(file, max, expectedSize) {
   } finally { await handle.close(); }
 }
 function validateManifest(manifest) {
-  if (!hasKeys(manifest, ["version", "objects"]) || manifest.version !== 1 ||
+  if (!hasKeys(manifest, ["version", "objects"]) || ![1, 2].includes(manifest.version) ||
       !Array.isArray(manifest.objects) || manifest.objects.length < 1 || manifest.objects.length > MAX_OBJECTS) fail("Manifesto inválido.");
   const ids = new Set(), refs = new Set(), sources = new Set(), keys = new Set();
   for (const item of manifest.objects) {
-    if (!hasKeys(item, ["objectId", "tenantId", "bucket", "path", "sha256", "sizeBytes", "source"]) ||
+    const fields = ["objectId", "tenantId", "bucket", "path", "sha256", "sizeBytes", "source"];
+    if (manifest.version === 2) fields.push("objectVersion");
+    if (!hasKeys(item, fields) ||
         typeof item.objectId !== "string" || !UUID.test(item.objectId) || typeof item.tenantId !== "string" || !UUID.test(item.tenantId) ||
         typeof item.bucket !== "string" || !Object.hasOwn(PATTERNS, item.bucket) || typeof item.path !== "string" ||
         !PATTERNS[item.bucket].test(item.path) || item.path.split("/")[0] !== item.tenantId ||
         typeof item.sha256 !== "string" || !HASH.test(item.sha256) || !Number.isSafeInteger(item.sizeBytes) ||
-        item.sizeBytes < 1 || item.sizeBytes > MAX_BYTES || typeof item.source !== "string" || !NAME.test(item.source)) fail("Objeto inválido no manifesto.");
+        item.sizeBytes < 1 || item.sizeBytes > MAX_BYTES || typeof item.source !== "string" || !NAME.test(item.source) ||
+        (manifest.version === 2 && item.objectVersion !== null &&
+          (typeof item.objectVersion !== "string" || Buffer.byteLength(item.objectVersion, "utf8") > 256))) fail("Objeto inválido no manifesto.");
     const ref = JSON.stringify([item.bucket, item.path]);
     const key = physicalKey(item);
     if (ids.has(item.objectId) || refs.has(ref) || sources.has(item.source) || keys.has(key)) fail("Objeto duplicado no manifesto.");
     ids.add(item.objectId); refs.add(ref); sources.add(item.source); keys.add(key);
   }
-  return manifest.objects;
+  return manifest;
 }
 async function verifiedBytes(file, item) {
   const bytes = await readPrivate(file, MAX_BYTES, item.sizeBytes);
@@ -177,12 +183,16 @@ export async function run(argv = process.argv.slice(2)) {
     const local = await client.query("select inet_server_addr() is null as unix_socket, current_setting('transaction_read_only') = 'on' as read_only");
     if (local.rows.length !== 1 || local.rows[0].unix_socket !== true || local.rows[0].read_only !== true) fail("Banco não é local ou não é somente leitura.");
     // Validate every binding and source before publishing any file.
-    for (const item of manifest) {
-      const result = await client.query(`select o.id::text as id, o.bucket_id, o.name, o.metadata->>'size' as size
+    for (const item of manifest.objects) {
+      const result = await client.query(`select o.id::text as id, o.bucket_id, o.name, o.metadata->>'size' as size,
+          o.version::text as object_version
         from storage.objects o where o.id = $1::uuid and o.bucket_id = $2 and o.name = $3
           and split_part(o.name, '/', 1) = $4`, [item.objectId, item.bucket, item.path, item.tenantId]);
       const row = result.rows?.length === 1 ? result.rows[0] : null;
-      if (!row || row.id !== item.objectId || row.bucket_id !== item.bucket || row.name !== item.path || row.size !== String(item.sizeBytes)) fail("Manifesto não corresponde ao banco local.");
+      if (!row || row.id !== item.objectId || row.bucket_id !== item.bucket || row.name !== item.path ||
+          row.size !== String(item.sizeBytes) || (manifest.version === 2 && row.object_version !== item.objectVersion)) {
+        fail("Manifesto não corresponde ao banco local.");
+      }
       await checkSource();
       await verifiedBytes(path.join(options.source, item.source), item);
       await checkDestination();
@@ -191,14 +201,14 @@ export async function run(argv = process.argv.slice(2)) {
       else await verifiedBytes(destination, item);
     }
     if (options.mode === "apply") {
-      for (const item of manifest) {
+      for (const item of manifest.objects) {
         await checkSource();
         const bytes = await verifiedBytes(path.join(options.source, item.source), item);
         await publish(options.destination, checkDestination, item, bytes);
       }
     }
     await client.query("commit");
-    return { mode: options.mode, objects: manifest.length };
+    return { mode: options.mode, manifestVersion: manifest.version, objects: manifest.objects.length };
   } catch (error) {
     if (connected) await client.query("rollback").catch(() => {});
     throw error;

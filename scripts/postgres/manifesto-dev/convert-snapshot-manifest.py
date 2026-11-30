@@ -251,6 +251,9 @@ def load_copied_inventory(objects, original_root):
 # detects a truncated inventory. Text fields are bounded before JSON output.
 SQL = """BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '10s';
+-- A filtered RLS view cannot prove that the inventory is complete. This
+-- causes PostgreSQL to reject the query if the role is subject to RLS.
+SET LOCAL row_security = off;
 SELECT json_build_object(
   'unix_socket', inet_server_addr() IS NULL,
   'read_only', current_setting('transaction_read_only') = 'on',
@@ -327,8 +330,8 @@ def bind_items(selected, database_rows, source_fd, kind):
         verified_copy(source_fd, item["_parts"], item["bytes"], item["sha256"])
         output.append({"objectId": row["id"], "tenantId": item["name"].split("/", 1)[0],
                        "bucket": item["bucket"], "path": item["name"], "sha256": item["sha256"],
-                       "sizeBytes": item["bytes"], "source": filename})
-    return {"version": 1, "objects": output}
+                       "sizeBytes": item["bytes"], "source": filename, "objectVersion": item["version"]})
+    return {"version": 2, "objects": output}
 
 
 def absent(dir_fd, name):
