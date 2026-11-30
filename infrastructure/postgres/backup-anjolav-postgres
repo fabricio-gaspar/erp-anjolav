@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Backup lógico seguro dos bancos PostgreSQL AnjoLav.
+# Instale em /usr/local/sbin/backup-anjolav-postgres com modo 0750.
+set -Eeuo pipefail
+umask 077
+
+readonly lock_file=/run/lock/anjolav-postgres-backup.lock
+readonly retention_days="${ANJOLAV_BACKUP_RETENTION_DAYS:-14}"
+readonly owner="${ANJOLAV_POSTGRES_OWNER:-anjolav_owner}"
+readonly backup_root="${ANJOLAV_BACKUP_ROOT:-/srv/anjolav/backups}"
+
+exec 9>"$lock_file"
+flock -n 9 || exit 0
+
+backup_one() {
+  local environment="$1"
+  local database="anjolav_${environment}"
+  local container="anjolav-${environment}-db"
+  local directory="${backup_root}/${environment}"
+  local stamp archive temporary checksum
+
+  install -d -m 700 "$directory"
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  archive="${directory}/${database}-${stamp}.dump"
+  temporary="${archive}.tmp"
+  checksum="${archive}.sha256"
+
+  docker exec "$container" pg_isready -U "$owner" -d "$database" >/dev/null
+  docker exec "$container" pg_dump -U "$owner" -d "$database" --format=custom --compress=6 >"$temporary"
+  docker exec -i "$container" pg_restore --list <"$temporary" >/dev/null
+
+  mv "$temporary" "$archive"
+  sha256sum "$archive" >"${checksum}.tmp"
+  mv "${checksum}.tmp" "$checksum"
+  (cd "$directory" && sha256sum --check "$(basename "$checksum")")
+
+  find "$directory" -maxdepth 1 -type f -name "${database}-*.dump" -mtime +"$retention_days" -delete
+  find "$directory" -maxdepth 1 -type f -name "${database}-*.dump.sha256" -mtime +"$retention_days" -delete
+}
+
+backup_one main
+backup_one dev

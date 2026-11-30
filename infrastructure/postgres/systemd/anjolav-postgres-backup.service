@@ -1,0 +1,9 @@
+[Unit]
+Description=AnjoLav PostgreSQL backup
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=ANJOLAV_BACKUP_RETENTION_DAYS=14
+ExecStart=/usr/local/sbin/backup-anjolav-postgres

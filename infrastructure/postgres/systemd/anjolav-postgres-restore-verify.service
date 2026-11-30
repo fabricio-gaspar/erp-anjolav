@@ -1,0 +1,8 @@
+[Unit]
+Description=AnjoLav PostgreSQL backup restore verification
+Wants=docker.service
+After=docker.service anjolav-postgres-backup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/verify-anjolav-postgres-backup main

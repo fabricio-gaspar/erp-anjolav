@@ -12,9 +12,23 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: anjolav_dev
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES_USER: anjolav_owner
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U anjolav_owner -d anjolav_dev"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -22,6 +36,14 @@ jobs:
         run: npm ci
       - name: Validate PostgreSQL migration contract
         run: npm run check:postgres-migrations
+      - name: Apply PostgreSQL migrations in a clean PostgreSQL 17 instance
+        env:
+          ANJOLAV_DATABASE_ENV: dev
+          ANJOLAV_MIGRATION_ACTOR: github-actions-ci
+          DATABASE_URL: postgresql://anjolav_owner:ci-only-not-a-secret@127.0.0.1:5432/anjolav_dev
+        run: |
+          npm run db:migrate
+          npm run db:migrate -- --check
       - name: Validate source and build
         run: npm run preflight:production
       - name: Install test browser

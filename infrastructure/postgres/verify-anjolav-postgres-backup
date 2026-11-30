@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Restaura o dump mais recente em um banco temporário e valida o catálogo.
+# Nunca aponta o restore para anjolav_main nem anjolav_dev.
+set -Eeuo pipefail
+umask 077
+
+environment="${1:-}"
+archive="${2:-}"
+readonly owner="${ANJOLAV_POSTGRES_OWNER:-anjolav_owner}"
+readonly backup_root="${ANJOLAV_BACKUP_ROOT:-/srv/anjolav/backups}"
+
+if [[ "$environment" != "main" && "$environment" != "dev" ]]; then
+  echo "Uso: verify-anjolav-postgres-backup <main|dev> [arquivo.dump]" >&2
+  exit 64
+fi
+
+readonly database="anjolav_${environment}"
+readonly container="anjolav-${environment}-db"
+readonly directory="${backup_root}/${environment}"
+
+if [[ -z "$archive" ]]; then
+  archive="$(find "$directory" -maxdepth 1 -type f -name "${database}-*.dump" -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)"
+fi
+
+if [[ -z "$archive" || ! -f "$archive" || "${archive##*.}" != "dump" ]]; then
+  echo "Dump de backup válido não encontrado para ${environment}." >&2
+  exit 66
+fi
+
+checksum="${archive}.sha256"
+if [[ ! -f "$checksum" ]]; then
+  echo "Checksum ausente: ${checksum}" >&2
+  exit 66
+fi
+
+(cd "$(dirname "$archive")" && sha256sum --check "$(basename "$checksum")")
+docker exec "$container" pg_isready -U "$owner" -d "$database" >/dev/null
+docker exec -i "$container" pg_restore --list <"$archive" >/dev/null
+
+restore_database="anjolav_restore_check_${environment}_$(date -u +%Y%m%d%H%M%S)"
+cleanup() {
+  docker exec "$container" psql -U "$owner" -d postgres -v ON_ERROR_STOP=1 -c \
+    "select pg_terminate_backend(pid) from pg_stat_activity where datname = '${restore_database}' and pid <> pg_backend_pid();" >/dev/null 2>&1 || true
+  docker exec "$container" dropdb -U "$owner" --if-exists "$restore_database" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+docker exec "$container" createdb -U "$owner" "$restore_database"
+docker exec -i "$container" pg_restore \
+  --username="$owner" \
+  --dbname="$restore_database" \
+  --exit-on-error \
+  --no-owner \
+  --no-privileges <"$archive"
+
+catalog="$(docker exec "$container" psql -U "$owner" -d "$restore_database" -At -F '|' -v ON_ERROR_STOP=1 -c "
+  select 'tables', count(*) from pg_tables where schemaname = 'public';
+  select 'foreign_keys', count(*) from pg_constraint where contype = 'f' and convalidated;
+  select 'clientes', count(*) from public.clientes;
+  select 'enderecos_clientes', count(*) from public.enderecos_clientes;
+  select 'produtos', count(*) from public.produtos;
+  select 'faturas', count(*) from public.faturas;
+  select 'pdv_pagamentos', count(*) from public.pdv_pagamentos;
+")"
+
+printf '%s\n' "$catalog"
+if ! grep -q '^tables|[1-9][0-9]*$' <<<"$catalog"; then
+  echo "Restore sem tabelas públicas; interrompido." >&2
+  exit 65
+fi
+if ! grep -q '^foreign_keys|[1-9][0-9]*$' <<<"$catalog"; then
+  echo "Restore sem chaves estrangeiras validadas; interrompido." >&2
+  exit 65
+fi
+
+echo "Restore de verificação ${environment} concluído: ${archive}"
