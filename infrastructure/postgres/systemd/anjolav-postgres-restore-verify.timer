@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly AnjoLav PostgreSQL restore verification
+
+[Timer]
+OnCalendar=Sun *-*-* 06:45:00 UTC
+Persistent=true
+Unit=anjolav-postgres-restore-verify.service
+
+[Install]
+WantedBy=timers.target

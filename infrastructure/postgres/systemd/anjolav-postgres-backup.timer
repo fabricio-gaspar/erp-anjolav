@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily AnjoLav PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 UTC
+Persistent=true
+Unit=anjolav-postgres-backup.service
+
+[Install]
+WantedBy=timers.target
