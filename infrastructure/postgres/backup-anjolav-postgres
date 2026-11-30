@@ -29,8 +29,8 @@ backup_one() {
   docker exec "$container" pg_dump -U "$owner" -d "$database" --format=custom --compress=6 >"$temporary"
   docker exec -i "$container" pg_restore --list <"$temporary" >/dev/null
 
-  sha256sum "$temporary" >"${checksum}.tmp"
   mv "$temporary" "$archive"
+  sha256sum "$archive" >"${checksum}.tmp"
   mv "${checksum}.tmp" "$checksum"
   (cd "$directory" && sha256sum --check "$(basename "$checksum")")
 
