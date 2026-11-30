@@ -1,6 +1,8 @@
 # Ambientes AnjoLav: main e dev
 
-Estado inicial: main e Supabase anjolav existentes, preservados. dev é a branch de desenvolvimento. Um projeto Supabase independente anjolav-dev e uma hospedagem separada ainda precisam ser provisionados. Não declare o ambiente pronto antes da homologação.
+Estado atual: `main` permanece a branch de produção e `dev` é a branch de integração. O PostgreSQL 17 bruto já possui bancos `anjolav_main` e `anjolav_dev` isolados na VPS; o banco DEV não contém dados operacionais reais. Consulte [PostgreSQL MAIN e DEV](POSTGRES_MAIN_DEV.md) para o estado e o fluxo de promoção.
+
+O frontend publicado ainda consome Supabase para autenticação, RLS, funções, arquivos e tempo real. Até existir uma camada substituta homologada, isso é uma transição de banco, não uma mudança de destino do site oficial.
 
 ## Código e deploy
 - main: produção, PR obrigatório, CI e aprovação de release. Proibir force push e exclusão. Configurar proteção no GitHub antes de usar o fluxo.
@@ -12,13 +14,12 @@ Estado inicial: main e Supabase anjolav existentes, preservados. dev é a branch
 - Não usar o modo e2e para publicar um aplicativo.
 
 ## Banco e serviços
-1. Confirmar organização, capacidade e custo do novo projeto. Não pausar nem apagar projetos existentes.
-2. Criar anjolav-dev com ref/credenciais diferentes. Alternativa provisória: Supabase CLI + Docker local. Descobrir a versão da CLI e consultar --help. Inicializar configuração local e auditar migrações antes de aplicar. 
-3. Comparar migrações em Git e catálogo atual, resolver divergências em dev. Reproduzir schema, tipos, índices, RLS, RPC, triggers, extensões, buckets/políticas, Auth, Edge Functions, agendamentos e webhooks. Não copiar dados reais, contas, sessões, arquivos, segredos ou histórico financeiro; seeds fictícios.
-4. Separar credenciais/redirects de Auth, SMTP, provedores, filas, webhooks, cache/PWA e URLs por ambiente. DEV não pode emitir NFS-e, boletos, pagamentos ou enviar mensagens reais. Usar sandbox, mocks ou desativar no servidor. Validar RLS e autorização por tenant.
-5. Configurar deploy de dev e main em destinos distintos; restringir tokens por projeto; jamais usar chaves de serviço no navegador. Guardar segredos no gerenciador do ambiente.
-6. Auditar scripts/Edge Functions, referências a produção, migrações, jobs e configuração de hospedagem. Este commit protege o caminho principal do Vite, não comprova isolamento de todo o sistema.
-7. Rodar npm ci, npm run preflight:production, npm run test:e2e; depois testes autenticados com usuários fictícios e banco DEV. Validar isolamento negativo e ausência de chamadas ao projeto de produção.
+1. Registre toda alteração nova do PostgreSQL em `database/postgres/migrations/`, sem reescrever o backup-base nem importar dados reais.
+2. Aplique cada migration primeiro em `anjolav_dev`, com usuários e dados fictícios. DEV não pode emitir NFS-e, boletos, pagamentos ou mensagens reais.
+3. Separe credenciais, redirecionamentos, provedores, filas, webhooks, cache/PWA e URLs por ambiente. Jamais use senha de MAIN, chaves de serviço ou segredos no navegador.
+4. Antes de liberar, compare o catálogo, RLS, RPC, triggers, extensões, jobs e integrações necessários à função alterada. Uma cópia de dados não substitui Auth, Storage, Edge Functions ou Realtime.
+5. Execute os gates locais e a CI; depois faça testes autenticados com usuários fictícios e banco DEV. Valide isolamento negativo e ausência de chamadas ao ambiente de produção.
+6. Mantenha backup recuperável de MAIN antes de qualquer migration de produção e faça smoke tests após a aplicação.
 
 ## Release
 feature -> PR dev -> CI -> homologação dev -> PR main -> revisão de migrations, backup recuperável, aprovação -> migrations compatíveis -> Edge Functions -> frontend -> smoke tests. Registrar versão/tag e estratégia de rollback (código e banco separadamente). Nunca copiar dados do dev para main. Hotfix de main deve ser reintegrado a dev.

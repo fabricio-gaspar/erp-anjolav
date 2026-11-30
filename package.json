@@ -19,8 +19,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "check:edge": "node scripts/check-edge-functions.mjs",
     "check:performance": "node scripts/check-performance-budget.mjs",
+    "check:postgres-migrations": "node scripts/check-postgres-migrations.mjs",
     "preflight:production": "node scripts/production-preflight.mjs",
-    "check": "npm run typecheck && npm test && npm run lint && npm run check:edge && npm run check:performance"
+    "check": "npm run typecheck && npm test && npm run lint && npm run check:edge && npm run check:postgres-migrations && npm run check:performance"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

@@ -38,6 +38,11 @@ exige ambiente de homologação e contas fictícias nas variáveis descritas em
 ensaios de dois tenants e perfis restritos, restauração de backup, impressão
 física e integrações externas habilitadas.
 
+## Ambientes
+
+- [Fluxo PostgreSQL MAIN e DEV](docs/POSTGRES_MAIN_DEV.md)
+- [Ambientes de código e publicação](docs/AMBIENTES-MAIN-DEV.md)
+
 ## Publicação
 
 O frontend é publicado no projeto Sites identificado em

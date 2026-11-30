@@ -20,6 +20,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Validate PostgreSQL migration contract
+        run: npm run check:postgres-migrations
       - name: Validate source and build
         run: npm run preflight:production
       - name: Install test browser
