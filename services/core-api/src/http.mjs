@@ -127,7 +127,7 @@ function routeKey(request, url) {
   return `${request.method || "GET"} ${url.pathname}`;
 }
 
-export function createApiServer({ auth, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
 
@@ -175,6 +175,20 @@ export function createApiServer({ auth, config, pool, logger = console }) {
         json(response, 200, { data: { ok: true } }, { "set-cookie": refreshCookie(null, config, 0) });
       } else if (key === "GET /v1/auth/context") {
         json(response, 200, { data: await auth.context(bearer(request)) });
+      } else if (key === "POST /v1/customers/search") {
+        const accessToken = bearer(request);
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const allowed = new Set(["tenantId", "area", "term"]);
+        if (Object.keys(payload).some((name) => !allowed.has(name))) {
+          throw new ApiError(400, "invalid_request", "Parâmetros de pesquisa inválidos.");
+        }
+        const result = await customers.search({
+          accessToken,
+          tenantId: payload.tenantId,
+          area: payload.area,
+          term: payload.term,
+        });
+        json(response, 200, { data: result });
       } else if (key === "POST /v1/auth/activate") {
         const payload = await body(request, config.requestBodyLimitBytes);
         authenticationResponse(response, 200, await auth.activate({ ...payload, request: meta }), config, { clearRefresh: true });

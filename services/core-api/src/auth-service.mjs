@@ -10,7 +10,7 @@ import {
   verifyPassword,
   verifyTotp,
 } from "./crypto.mjs";
-import { withTransaction } from "./database.mjs";
+import { rejectAfterCommit, withTransaction } from "./database.mjs";
 import { randomUUID } from "node:crypto";
 
 const ACCESS_AUDIENCE = "anjolav-api";
@@ -97,6 +97,7 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     };
     await client.query("select set_config($1, $2, true)", ["request.jwt.claim.sub", account.id]);
     await client.query("select set_config($1, $2, true)", ["request.jwt.claim.role", "authenticated"]);
+    await client.query("select set_config($1, $2, true)", ["request.jwt.claim", JSON.stringify(claims)]);
     await client.query("select set_config($1, $2, true)", ["request.jwt.claims", JSON.stringify(claims)]);
     return claims;
   }
@@ -120,10 +121,11 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     return rows.length === 1 ? rows[0] : null;
   }
 
-  async function getAccount(client, accountId) {
+  // Lock order for security mutations: account, then token/challenge, then factor.
+  async function getAccount(client, accountId, { lock = false } = {}) {
     const { rows } = await client.query(
       `select id, email, login_name, password_hash, must_activate, account_status, session_version
-       from app_auth.accounts where id = $1`,
+       from app_auth.accounts where id = $1 ${lock === "share" ? "for share" : lock ? "for update" : ""}`,
       [accountId],
     );
     return rows[0] || null;
@@ -157,17 +159,18 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     }
   }
 
-  async function issueSession(client, account, request, { aal = "aal1", familyId = randomUUID() } = {}) {
+  async function issueSession(client, account, request, { aal = "aal1", familyId = randomUUID(), setContextClaims = false } = {}) {
     const refreshToken = opaqueToken();
     const expiresAt = new Date(clock().getTime() + REFRESH_TTL_SECONDS * 1_000);
     const { rows } = await client.query(
       `insert into app_auth.refresh_tokens
-        (family_id, account_id, token_hash, aal, expires_at, client_ip, user_agent)
-       values ($1::uuid, $2::uuid, $3, $4, $5, $6::inet, $7)
+        (family_id, account_id, token_hash, aal, expires_at, client_ip, user_agent, session_version)
+       values ($1::uuid, $2::uuid, $3, $4, $5, $6::inet, $7, $8)
        returning id`,
-      [familyId, account.id, tokenHash(refreshToken, config.refreshTokenPepper), aal, expiresAt, request?.ip || null, request?.userAgent?.slice(0, 1_000) || null],
+      [familyId, account.id, tokenHash(refreshToken, config.refreshTokenPepper), aal, expiresAt, request?.ip || null, request?.userAgent?.slice(0, 1_000) || null, account.session_version],
     );
     const claims = accessClaims(account, rows[0].id, aal, clock);
+    if (setContextClaims) await setClaims(client, account, { aal, sessionId: rows[0].id });
     return {
       accessToken: createJwt(claims, config.jwtAccessSecret),
       accessTokenExpiresIn: ACCESS_TTL_SECONDS,
@@ -186,6 +189,7 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       const challengeToken = await createChallenge(client, account, request, purpose);
       return {
         challengeToken,
+        ...(factor ? { factorId: factor.id } : {}),
         mfaEnrollmentRequired: purpose === "enroll",
         mfaRequired: purpose === "verify",
         state: purpose === "enroll" ? "mfa_enrollment_required" : "mfa_required",
@@ -196,12 +200,12 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     return { ...session, context, state: "authenticated" };
   }
 
-  async function createChallenge(client, account, request, purpose) {
+  async function createChallenge(client, account, request, purpose, originSessionId = null) {
     const challengeToken = opaqueToken(32);
     await client.query(
-      `insert into app_auth.mfa_challenges (account_id, challenge_hash, purpose, expires_at, client_ip)
-       values ($1, $2, $3, $4, $5::inet)`,
-      [account.id, tokenHash(challengeToken, config.authTokenPepper), purpose, new Date(clock().getTime() + CHALLENGE_TTL_SECONDS * 1_000), request?.ip || null],
+      `insert into app_auth.mfa_challenges (account_id, challenge_hash, purpose, expires_at, client_ip, origin_session_id, session_version)
+       values ($1, $2, $3, $4, $5::inet, $6, $7)`,
+      [account.id, tokenHash(challengeToken, config.authTokenPepper), purpose, new Date(clock().getTime() + CHALLENGE_TTL_SECONDS * 1_000), request?.ip || null, originSessionId, account.session_version],
     );
     return challengeToken;
   }
@@ -225,16 +229,25 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     }
 
     return withTransaction(pool, config, async (client) => {
-      const account = await findAccount(client, normalizedLogin);
+      let account = await findAccount(client, normalizedLogin);
       const passwordMatches = account?.password_hash ? await verifyPassword(password, account.password_hash) : false;
       if (!account || !passwordMatches || account.account_status !== "active") {
         if (!account) await hashPassword(password);
         await recordEvent(client, { accountId: account?.id || null, event: "login_failure", success: false, request });
-        throw new ApiError(401, "invalid_credentials", GENERIC_LOGIN_ERROR);
+        return rejectAfterCommit(new ApiError(401, "invalid_credentials", GENERIC_LOGIN_ERROR));
+      }
+      // Password verification is deliberately outside the account lock. Recheck
+      // the exact credentials and security epoch before issuing anything.
+      const verifiedAccount = account;
+      account = await getAccount(client, account.id, { lock: true });
+      if (!account || account.password_hash !== verifiedAccount.password_hash ||
+          account.session_version !== verifiedAccount.session_version || account.account_status !== "active") {
+        await recordEvent(client, { accountId: verifiedAccount.id, event: "login_failure", success: false, request });
+        return rejectAfterCommit(new ApiError(401, "invalid_credentials", GENERIC_LOGIN_ERROR));
       }
       if (account.must_activate) {
         await recordEvent(client, { accountId: account.id, event: "login_failure", success: false, request, metadata: { reason: "activation_required" } });
-        throw new ApiError(403, "activation_required", "Esta conta precisa ser ativada antes do primeiro acesso.");
+        return rejectAfterCommit(new ApiError(403, "activation_required", "Esta conta precisa ser ativada antes do primeiro acesso."));
       }
 
       const result = await finishAuthentication(client, account, request);
@@ -245,7 +258,21 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     });
   }
 
-  async function authenticate(accessToken, callback) {
+  async function sessionIsActive(client, accountId, sessionId) {
+    const { rows } = await client.query(
+      `select exists (
+         select 1 from app_auth.refresh_tokens issued
+         join app_auth.refresh_tokens active on active.family_id = issued.family_id
+           and active.account_id = issued.account_id
+         where issued.id = $1 and issued.account_id = $2
+           and active.revoked_at is null and active.expires_at > now()
+       ) as valid`,
+      [sessionId, accountId],
+    );
+    return rows[0]?.valid === true;
+  }
+
+  async function authenticate(accessToken, callback, { readOnly = false } = {}) {
     let claims;
     try {
       claims = verifyJwt(accessToken, config.jwtAccessSecret, { audience: ACCESS_AUDIENCE, type: "access", now: nowSeconds(clock) });
@@ -253,13 +280,17 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
     }
     asUuid(claims.sub, "invalid_session");
-    if (!Number.isInteger(claims.sv) || !claims.sid) throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
+    asUuid(claims.sid, "invalid_session");
+    if (!Number.isInteger(claims.sv)) throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
 
     return withTransaction(pool, config, async (client) => {
-      const account = await getAccount(client, claims.sub);
+      const account = await getAccount(client, claims.sub, { lock: readOnly ? "share" : true });
       if (!account || account.account_status !== "active" || account.must_activate || account.session_version !== claims.sv) {
         throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
       }
+      // A rotated token remains valid only while its refresh-token family has an
+      // active member. Reuse detection or logout revokes the entire family.
+      if (!await sessionIsActive(client, account.id, claims.sid)) throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
       await setClaims(client, account, { aal: claims.aal === "aal2" ? "aal2" : "aal1", sessionId: claims.sid });
       return callback({ account, claims, client });
     }, claims);
@@ -270,32 +301,20 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
     }
     return withTransaction(pool, config, async (client) => {
-      const { rows } = await client.query(
-        `select token.*, account.email, account.login_name, account.password_hash, account.must_activate,
-                account.account_status, account.session_version
-         from app_auth.refresh_tokens token
-         join app_auth.accounts account on account.id = token.account_id
-         where token.token_hash = $1
-         for update`,
-        [tokenHash(refreshToken, config.refreshTokenPepper)],
-      );
+      const hash = tokenHash(refreshToken, config.refreshTokenPepper);
+      const lookup = await client.query("select account_id from app_auth.refresh_tokens where token_hash = $1", [hash]);
+      const account = lookup.rows[0] ? await getAccount(client, lookup.rows[0].account_id, { lock: true }) : null;
+      const { rows } = account
+        ? await client.query("select * from app_auth.refresh_tokens where token_hash = $1 and account_id = $2 for update", [hash, account.id])
+        : { rows: [] };
       const token = rows[0];
-      if (!token || token.revoked_at || new Date(token.expires_at) <= clock() || token.account_status !== "active" || token.must_activate) {
+      if (!token || token.revoked_at || new Date(token.expires_at) <= clock() || account.account_status !== "active" || account.must_activate || token.session_version !== account.session_version) {
         if (token?.family_id) {
-          await client.query("update app_auth.refresh_tokens set revoked_at = now() where family_id = $1 and revoked_at is null", [token.family_id]);
+          await client.query("update app_auth.refresh_tokens set revoked_at = now() where family_id = $1 and account_id = $2 and revoked_at is null", [token.family_id, account.id]);
         }
-        throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
+        return rejectAfterCommit(new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente."));
       }
       await client.query("update app_auth.refresh_tokens set revoked_at = now(), last_seen_at = now() where id = $1", [token.id]);
-      const account = {
-        account_status: token.account_status,
-        email: token.email,
-        id: token.account_id,
-        login_name: token.login_name,
-        must_activate: token.must_activate,
-        password_hash: token.password_hash,
-        session_version: token.session_version,
-      };
       const next = await issueSession(client, account, request, { aal: token.aal === "aal2" ? "aal2" : "aal1", familyId: token.family_id });
       await recordEvent(client, { accountId: account.id, event: "refresh", success: true, request });
       return next;
@@ -303,28 +322,64 @@ export function createAuthService({ pool, config, logger = console, clock = () =
   }
 
   async function logout({ accessToken, refreshToken, request, all = false }) {
-    return authenticate(accessToken, async ({ account, client }) => {
+    const revoke = async ({ account, claims, client }) => {
       if (all) {
         await client.query("update app_auth.accounts set session_version = session_version + 1 where id = $1", [account.id]);
+        await client.query("update app_auth.mfa_challenges set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
         await client.query("update app_auth.refresh_tokens set revoked_at = now() where account_id = $1 and revoked_at is null", [account.id]);
         await recordEvent(client, { accountId: account.id, event: "logout_all", success: true, request });
-      } else if (refreshToken) {
+      } else {
         await client.query(
-          "update app_auth.refresh_tokens set revoked_at = now() where account_id = $1 and token_hash = $2 and revoked_at is null",
-          [account.id, tokenHash(refreshToken, config.refreshTokenPepper)],
+          `update app_auth.refresh_tokens set revoked_at = now()
+           where account_id = $1 and revoked_at is null and family_id = (
+             select family_id from app_auth.refresh_tokens where id = $2 and account_id = $1
+           )`,
+          [account.id, claims.sid],
         );
         await recordEvent(client, { accountId: account.id, event: "logout", success: true, request });
       }
       return { ok: true };
+    };
+    try {
+      return await authenticate(accessToken, revoke);
+    } catch (error) {
+      if (all || error?.code !== "invalid_session" || typeof refreshToken !== "string" || refreshToken.length < 32) throw error;
+    }
+    let claims;
+    try {
+      claims = verifyJwt(accessToken, config.jwtAccessSecret, { audience: ACCESS_AUDIENCE, type: "access", now: 0 });
+      asUuid(claims.sub, "invalid_session");
+      asUuid(claims.sid, "invalid_session");
+      if (!Number.isInteger(claims.sv)) throw new Error("invalid");
+    } catch {
+      throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
+    }
+    return withTransaction(pool, config, async (client) => {
+      const account = await getAccount(client, claims.sub, { lock: true });
+      if (!account || account.account_status !== "active" || account.must_activate || account.session_version !== claims.sv) {
+        throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
+      }
+      const { rows } = await client.query(
+        `select token.id from app_auth.refresh_tokens token
+         join app_auth.refresh_tokens issued on issued.family_id = token.family_id and issued.account_id = token.account_id
+         where token.account_id = $1 and issued.id = $2 and token.token_hash = $3
+           and token.revoked_at is null and token.expires_at > now() and token.session_version = $4`,
+        [account.id, claims.sid, tokenHash(refreshToken, config.refreshTokenPepper), account.session_version],
+      );
+      if (!rows[0]) throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
+      return revoke({ account, claims, client });
     });
   }
 
   async function context(accessToken) {
-    return authenticate(accessToken, async ({ account, client }) => getProfileAndContext(client, account));
+    return authenticate(accessToken, async ({ account, client }) => getProfileAndContext(client, account), { readOnly: true });
   }
 
   async function startMfaEnrollment({ accessToken = null, challengeToken = null, request }) {
-    const start = async ({ account, client }) => {
+    const start = async ({ account, claims, client }) => {
+      if (await findActiveMfaFactor(client, account.id) && claims?.aal !== "aal2") {
+        throw new ApiError(403, "mfa_required", "Confirme a autenticação em duas etapas antes de cadastrar outro autenticador.");
+      }
       await client.query(
         "update app_auth.mfa_totp_factors set revoked_at = now() where account_id = $1 and status = 'pending' and revoked_at is null",
         [account.id],
@@ -345,11 +400,11 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       };
     };
     if (accessToken) {
-      return authenticate(accessToken, async ({ account, client }) => {
-        const enrollment = await start({ account, client });
+      return authenticate(accessToken, async ({ account, claims, client }) => {
+        const enrollment = await start({ account, claims, client });
         return {
           ...enrollment,
-          challengeToken: await createChallenge(client, account, request, "enroll"),
+          challengeToken: await createChallenge(client, account, request, "enroll", claims.sid),
         };
       });
     }
@@ -370,13 +425,24 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       if (!factor || (challenge.purpose === "verify" && factor.status !== "verified") || (challenge.purpose === "enroll" && factor.status !== "pending")) {
         throw new ApiError(400, "invalid_mfa_factor", "Fator de autenticação inválido.");
       }
+      // An enrollment challenge may predate the first verified factor. A later
+      // factor still requires an active AAL2 origin, including for old challenges.
+      if (challenge.purpose === "enroll" && await findActiveMfaFactor(client, account.id)) {
+        const origin = challenge.origin_session_id
+          ? await client.query("select aal from app_auth.refresh_tokens where id = $1 and account_id = $2", [challenge.origin_session_id, account.id])
+          : { rows: [] };
+        if (origin.rows[0]?.aal !== "aal2") {
+          throw new ApiError(403, "mfa_required", "Confirme a autenticação em duas etapas antes de cadastrar outro autenticador.");
+        }
+      }
       const counter = verifyTotp(
         decryptSecret({ ciphertext: factor.secret_ciphertext, iv: factor.secret_iv, tag: factor.secret_tag }, config.mfaEncryptionKey),
         normalizeCode(code),
+        { now: clock().getTime() },
       );
       if (counter === null || (factor.last_used_counter !== null && counter <= Number(factor.last_used_counter))) {
         await recordEvent(client, { accountId: account.id, event: "mfa_failure", success: false, request });
-        throw new ApiError(401, "invalid_mfa_code", "Código de autenticação inválido.");
+        return rejectAfterCommit(new ApiError(401, "invalid_mfa_code", "Código de autenticação inválido."));
       }
       await client.query(
         `update app_auth.mfa_totp_factors
@@ -384,9 +450,26 @@ export function createAuthService({ pool, config, logger = console, clock = () =
          where id = $1`,
         [factor.id, counter],
       );
-      await client.query("update app_auth.mfa_challenges set consumed_at = now() where id = $1", [challenge.id]);
-      const session = await issueSession(client, account, request, { aal: "aal2" });
-      const context = await getProfileAndContext(client, account);
+      let sessionAccount = account;
+      let familyId;
+      if (challenge.purpose === "enroll") {
+        // A newly verified factor changes the account's security posture. No
+        // previous session or challenge may survive, even the origin session.
+        const { rows: versions } = await client.query(
+          "update app_auth.accounts set session_version = session_version + 1 where id = $1 returning session_version", [account.id],
+        );
+        sessionAccount = { ...account, session_version: versions[0].session_version };
+        await client.query("update app_auth.mfa_challenges set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
+        await client.query("update app_auth.refresh_tokens set revoked_at = now() where account_id = $1 and revoked_at is null", [account.id]);
+      } else {
+        await client.query("update app_auth.mfa_challenges set consumed_at = now() where id = $1", [challenge.id]);
+        if (challenge.origin_session_id) {
+          const origin = await client.query("select family_id from app_auth.refresh_tokens where id = $1 and account_id = $2", [challenge.origin_session_id, account.id]);
+          familyId = origin.rows[0].family_id;
+        }
+      }
+      const session = await issueSession(client, sessionAccount, request, { aal: "aal2", setContextClaims: true, ...(familyId ? { familyId } : {}) });
+      const context = await getProfileAndContext(client, sessionAccount);
       await recordEvent(client, { accountId: account.id, event: challenge.purpose === "enroll" ? "mfa_enroll" : "mfa_verify", success: true, request });
       return { ...session, context, state: "authenticated" };
     });
@@ -395,28 +478,19 @@ export function createAuthService({ pool, config, logger = console, clock = () =
   async function withChallenge(challengeToken, expectedPurpose, request, callback, consume = false) {
     if (typeof challengeToken !== "string" || challengeToken.length < 32) throw new ApiError(401, "invalid_challenge", "Desafio de autenticação inválido.");
     return withTransaction(pool, config, async (client) => {
-      const { rows } = await client.query(
-        `select challenge.*, account.email, account.login_name, account.password_hash, account.must_activate,
-                account.account_status, account.session_version
-         from app_auth.mfa_challenges challenge
-         join app_auth.accounts account on account.id = challenge.account_id
-         where challenge.challenge_hash = $1
-         for update`,
-        [tokenHash(challengeToken, config.authTokenPepper)],
-      );
+      const hash = tokenHash(challengeToken, config.authTokenPepper);
+      const lookup = await client.query("select account_id from app_auth.mfa_challenges where challenge_hash = $1", [hash]);
+      const account = lookup.rows[0] ? await getAccount(client, lookup.rows[0].account_id, { lock: true }) : null;
+      const { rows } = account
+        ? await client.query("select * from app_auth.mfa_challenges where challenge_hash = $1 and account_id = $2 for update", [hash, account.id])
+        : { rows: [] };
       const row = rows[0];
-      if (!row || row.consumed_at || new Date(row.expires_at) <= clock() || row.account_status !== "active" || row.must_activate || (expectedPurpose && row.purpose !== expectedPurpose)) {
+      if (!row || row.consumed_at || new Date(row.expires_at) <= clock() || account.account_status !== "active" || account.must_activate || row.session_version === null || row.session_version !== account.session_version || (expectedPurpose && row.purpose !== expectedPurpose)) {
         throw new ApiError(401, "invalid_challenge", "Desafio de autenticação inválido.");
       }
-      const account = {
-        account_status: row.account_status,
-        email: row.email,
-        id: row.account_id,
-        login_name: row.login_name,
-        must_activate: row.must_activate,
-        password_hash: row.password_hash,
-        session_version: row.session_version,
-      };
+      if (row.origin_session_id && !await sessionIsActive(client, row.account_id, row.origin_session_id)) {
+        throw new ApiError(401, "invalid_challenge", "Desafio de autenticação inválido.");
+      }
       await setClaims(client, account, { aal: "aal1" });
       const result = await callback({ account, challenge: row, client });
       if (consume) await client.query("update app_auth.mfa_challenges set consumed_at = now() where id = $1", [row.id]);
@@ -437,28 +511,27 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     const safePassword = validatePassword(password);
     const passwordHash = await hashPassword(safePassword);
     return withTransaction(pool, config, async (client) => {
-      const { rows } = await client.query(
-        `select token.id as token_id, token.consumed_at, token.expires_at,
-                account.id, account.email, account.login_name, account.password_hash,
-                account.must_activate, account.account_status, account.session_version
-         from app_auth.${table} token
-         join app_auth.accounts account on account.id = token.account_id
-         where token.token_hash = $1
-         for update`,
-        [tokenHash(token, config.authTokenPepper)],
-      );
-      const account = rows[0];
-      if (!account || account.consumed_at || new Date(account.expires_at) <= clock() || account.account_status !== "active") {
+      const hash = tokenHash(token, config.authTokenPepper);
+      const lookup = await client.query(`select account_id from app_auth.${table} where token_hash = $1`, [hash]);
+      const account = lookup.rows[0] ? await getAccount(client, lookup.rows[0].account_id, { lock: true }) : null;
+      const { rows } = account
+        ? await client.query(`select id as token_id, consumed_at, expires_at from app_auth.${table} where token_hash = $1 and account_id = $2 for update`, [hash, account.id])
+        : { rows: [] };
+      const oneTimeToken = rows[0];
+      if (!oneTimeToken || oneTimeToken.consumed_at || new Date(oneTimeToken.expires_at) <= clock() || account.account_status !== "active") {
         throw new ApiError(400, "invalid_token", "Link de segurança inválido ou expirado.");
       }
-      await client.query(`update app_auth.${table} set consumed_at = now() where id = $1`, [account.token_id]);
+      await client.query(`update app_auth.${table} set consumed_at = now() where id = $1`, [oneTimeToken.token_id]);
       await client.query(
         `update app_auth.accounts
          set password_hash = $2, password_changed_at = now(), must_activate = $3, session_version = session_version + 1
          where id = $1`,
         [account.id, passwordHash, requiredActivation ? false : account.must_activate],
       );
+      await client.query("update app_auth.mfa_challenges set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
       await client.query("update app_auth.refresh_tokens set revoked_at = now() where account_id = $1 and revoked_at is null", [account.id]);
+      await client.query("update app_auth.password_reset_tokens set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
+      await client.query("update app_auth.activation_tokens set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
       const nextAccount = { ...account, must_activate: requiredActivation ? false : account.must_activate, session_version: account.session_version + 1 };
       const result = await finishAuthentication(client, nextAccount, request);
       await recordEvent(client, { accountId: account.id, event, success: true, request });
@@ -474,7 +547,8 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       return { accepted: true };
     }
     return withTransaction(pool, config, async (client) => {
-      const account = await findAccount(client, normalizedLogin);
+      const found = await findAccount(client, normalizedLogin);
+      const account = found ? await getAccount(client, found.id, { lock: true }) : null;
       if (!account || account.account_status !== "active" || account.must_activate) return { accepted: true };
       const rawToken = opaqueToken(32);
       await client.query(
@@ -502,7 +576,10 @@ export function createAuthService({ pool, config, logger = console, clock = () =
          where id = $1 returning session_version`,
         [account.id, passwordHash],
       );
+      await client.query("update app_auth.mfa_challenges set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
       await client.query("update app_auth.refresh_tokens set revoked_at = now() where account_id = $1 and revoked_at is null", [account.id]);
+      await client.query("update app_auth.password_reset_tokens set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
+      await client.query("update app_auth.activation_tokens set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
       const nextAccount = { ...account, session_version: rows[0].session_version };
       const session = await issueSession(client, nextAccount, request, { aal: claims.aal === "aal2" ? "aal2" : "aal1" });
       await recordEvent(client, { accountId: account.id, event: "password_reset", success: true, request, metadata: { source: "authenticated_change" } });
@@ -513,7 +590,8 @@ export function createAuthService({ pool, config, logger = console, clock = () =
   async function issueActivationToken({ login, issuedBy = "manual" }) {
     const normalizedLogin = normalizeLogin(login);
     return withTransaction(pool, config, async (client) => {
-      const account = await findAccount(client, normalizedLogin);
+      const found = await findAccount(client, normalizedLogin);
+      const account = found ? await getAccount(client, found.id, { lock: true }) : null;
       if (!account || account.account_status !== "active") throw new ApiError(404, "account_not_found", "Conta não localizada.");
       const rawToken = opaqueToken(32);
       await client.query("update app_auth.activation_tokens set consumed_at = now() where account_id = $1 and consumed_at is null", [account.id]);
