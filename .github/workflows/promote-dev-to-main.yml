@@ -60,6 +60,9 @@ jobs:
       - name: Validar contrato das migrations PostgreSQL
         run: npm run check:postgres-migrations
 
+      - name: Bloquear promoção enquanto houver dependência do Supabase
+        run: npm run check:postgres-cutover
+
       - name: Validar fonte, testes, lint e build
         run: npm run check
 

@@ -21,6 +21,7 @@
     "check:edge": "node scripts/check-edge-functions.mjs",
     "check:performance": "node scripts/check-performance-budget.mjs",
     "check:postgres-migrations": "node scripts/check-postgres-migrations.mjs",
+    "check:postgres-cutover": "node scripts/check-supabase-exit-readiness.mjs",
     "db:migrate": "node scripts/postgres/migrate.mjs",
     "preflight:production": "node scripts/production-preflight.mjs",
     "check": "npm run typecheck && npm test && npm run test:core-api && npm run lint && npm run check:edge && npm run check:postgres-migrations && npm run check:performance"

@@ -21,10 +21,11 @@ Por isso, os bancos PostgreSQL estão prontos e isolados, mas **o site oficial n
 2. Acrescente mudanças de banco somente em `database/postgres/migrations/`.
 3. A CI valida código, o contrato das migrations e aplica todas elas em um PostgreSQL 17 descartável.
 4. Aplique a migration em `anjolav_dev` com `npm run db:migrate` e homologue com dados fictícios.
-5. No GitHub, execute **Promote dev to main** sobre o SHA exato homologado, digitando `PROMOVER_MAIN`.
-6. O workflow cria uma branch de release imutável e abre uma pull request para `main`; ele nunca força alterações diretas na produção.
-7. Antes de mesclar, confirme backup recuperável de `anjolav_main`, revise a migration e aprove a PR.
-8. Após a mesclagem, aplique a mesma migration aprovada em MAIN e faça smoke tests. Dados de DEV nunca seguem para MAIN.
+5. Execute `npm run check:postgres-cutover`. Ele precisa concluir sem apontar SDK, configuração de navegador ou Edge Function do Supabase.
+6. No GitHub, execute **Promote dev to main** sobre o SHA exato homologado, digitando `PROMOVER_MAIN`.
+7. O workflow repete esse bloqueio, cria uma branch de release imutável e abre uma pull request para `main`; ele nunca força alterações diretas na produção.
+8. Antes de mesclar, confirme backup recuperável de `anjolav_main`, revise a migration e aprove a PR.
+9. Após a mesclagem, aplique a mesma migration aprovada em MAIN e faça smoke tests. Dados de DEV nunca seguem para MAIN.
 
 ## Configuração necessária no GitHub
 

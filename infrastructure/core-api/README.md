@@ -29,27 +29,23 @@ No servidor, depois de aplicar a migration da API no banco correto:
 install -d -m 700 /srv/anjolav/dev/secrets
 chmod +x infrastructure/core-api/provision-api-role.sh
 infrastructure/core-api/provision-api-role.sh dev /srv/anjolav/dev/secrets
+chmod +x infrastructure/core-api/prepare-api-secrets.sh
+infrastructure/core-api/prepare-api-secrets.sh dev /srv/anjolav/dev/secrets
 ```
 
 O script cria somente o login técnico `anjolav_api_login`, sem superusuário,
-e gera a URL de conexão exclusiva da API. Ele nunca usa a senha do dono do
-schema para a aplicação.
-
-Crie os quatro segredos restantes com permissão 0600 e sem enviá-los ao Git:
-
-```bash
-umask 077
-openssl rand -hex 48 > /srv/anjolav/dev/secrets/api_jwt_access_secret
-openssl rand -hex 48 > /srv/anjolav/dev/secrets/api_refresh_token_pepper
-openssl rand -hex 48 > /srv/anjolav/dev/secrets/api_auth_token_pepper
-openssl rand -base64 32 > /srv/anjolav/dev/secrets/api_mfa_encryption_key
-```
+herda apenas o papel limitado `anjolav_api` e gera a URL de conexão exclusiva
+da API. Ele nunca usa a senha do dono do schema para a aplicação. O segundo
+script gera os quatro segredos criptográficos e deixa somente o usuário do
+contêiner da API (GID `1000`, configurável por `ANJOLAV_API_RUNTIME_GID`) apto
+a lê-los.
 
 Copie `.env.example` para `/srv/anjolav/dev/core-api.env`, ajuste somente URLs
 e limites, e valide as permissões:
 
 ```bash
-chmod 600 /srv/anjolav/dev/core-api.env /srv/anjolav/dev/secrets/*
+chmod 600 /srv/anjolav/dev/core-api.env
+stat -c '%a %U:%G %n' /srv/anjolav/dev/secrets/api_*
 docker compose --env-file /srv/anjolav/dev/core-api.env -f infrastructure/core-api/compose.yaml config
 ```
 
