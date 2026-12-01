@@ -11,7 +11,6 @@ import test from "node:test";
 import { seedCatalogFixture } from "./fixtures/catalog-anexo-e2e-fixture.mjs";
 import { createAuthService } from "../../../services/core-api/src/auth-service.mjs";
 import { createCustomerService } from "../../../services/core-api/src/customer-service.mjs";
-import { createCatalogService } from "../../../services/core-api/src/catalog-service.mjs";
 import { createApiServer } from "../../../services/core-api/src/http.mjs";
 import { loadConfig } from "../../../services/core-api/src/config.mjs";
 import { createFileService, physicalKey } from "../../../services/core-api/src/file-service.mjs";
@@ -77,6 +76,7 @@ test("Caddy HTTPS em socket Unix: sessão, origem, RLS, empresa e integridade", 
   assert.match(database, CREATED);
   let templateOpen = false, maintenanceOpen = false, created = false, createdOid = null;
   let owner = null, apiPool = null, server = null, proxy = null, proxyDone = null, tempDir = null, tempDirIdentity = null;
+  const testErrors = [], cleanupErrors = [];
   try {
     await maintenance.connect(); maintenanceOpen = true;
     const endpoint = await maintenance.query(`select inet_server_addr() is null as unix_socket,
@@ -379,8 +379,10 @@ test("Caddy HTTPS em socket Unix: sessão, origem, RLS, empresa e integridade", 
     assert.equal(integrityFailure.bytes.includes(bytes), false);
     assert.equal((await exchange({ route: "/v1/auth/logout", token })).status, 200);
     assert.equal((await exchange({ ...fileRequest, token })).status, 401);
-  } finally {
-    const cleanupErrors = [];
+  } catch (error) {
+    testErrors.push(error);
+  }
+  try {
     if (proxy && proxy.exitCode === null && proxy.signalCode === null) {
       proxy.kill("SIGTERM");
       const stopped = await Promise.race([proxyDone.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 5000))]);
@@ -417,6 +419,9 @@ test("Caddy HTTPS em socket Unix: sessão, origem, RLS, empresa e integridade", 
         cleanupErrors.push(error);
       }
     }
-    if (cleanupErrors.length) throw new AggregateError(cleanupErrors, "Limpeza incompleta do ensaio isolado.");
+  } catch (error) {
+    cleanupErrors.push(error);
   }
+  if (cleanupErrors.length) throw new AggregateError([...testErrors, ...cleanupErrors], "Limpeza incompleta do ensaio isolado.");
+  if (testErrors.length) throw testErrors[0];
 });

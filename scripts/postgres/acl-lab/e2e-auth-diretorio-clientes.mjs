@@ -59,6 +59,7 @@ test("API própria: sessão, busca e catálogo respeitam RLS, empresa e área", 
   assert.match(database, CREATED);
   let templateOpen = false, maintenanceOpen = false, created = false, createdOid = null;
   let owner = null, apiPool = null, server = null;
+  const testErrors = [], cleanupErrors = [];
   try {
     await maintenance.connect(); maintenanceOpen = true;
     const endpoint = await maintenance.query(`select inet_server_addr() is null as unix_socket,
@@ -227,8 +228,10 @@ test("API própria: sessão, busca e catálogo respeitam RLS, empresa e área", 
     if (env.catalog) assert.equal((await post("/v1/catalog/products/search", query, limited.body.data.accessToken)).status, 403);
     assert.equal((await post("/v1/auth/logout", {}, token)).status, 200);
     assert.equal((await post("/v1/customers/search", query, token)).status, 401);
-  } finally {
-    const cleanupErrors = [];
+  } catch (error) {
+    testErrors.push(error);
+  }
+  try {
     if (server?.listening) await new Promise((resolve) => server.close((error) => { if (error) cleanupErrors.push(error); resolve(); }));
     if (apiPool) await apiPool.end().catch((error) => cleanupErrors.push(error));
     if (owner) await owner.end().catch((error) => cleanupErrors.push(error));
@@ -246,6 +249,9 @@ test("API própria: sessão, busca e catálogo respeitam RLS, empresa e área", 
       }
     }
     if (maintenanceOpen) await maintenance.end().catch((error) => cleanupErrors.push(error));
-    if (cleanupErrors.length) throw new AggregateError(cleanupErrors, "Limpeza incompleta do ensaio isolado.");
+  } catch (error) {
+    cleanupErrors.push(error);
   }
+  if (cleanupErrors.length) throw new AggregateError([...testErrors, ...cleanupErrors], "Limpeza incompleta do ensaio isolado.");
+  if (testErrors.length) throw testErrors[0];
 });

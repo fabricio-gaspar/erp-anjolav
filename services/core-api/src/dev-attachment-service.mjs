@@ -14,7 +14,7 @@ function keys(x, allowed) {
 }
 function id(x) { if (typeof x !== "string" || !UUID.test(x)) throw bad(); return x; }
 function filename(x) {
-  if (typeof x !== "string" || !x || [...x].length > 180 || /[\x00-\x1f\x7f/\\]/.test(x) || x !== x.trim()) throw bad();
+  if (typeof x !== "string" || !x || [...x].length > 180 || [...x].some(char => char.charCodeAt(0) <= 0x1f || char.charCodeAt(0) === 0x7f || char === "/" || char === "\\") || x !== x.trim()) throw bad();
   return x;
 }
 function description(x) {

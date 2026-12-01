@@ -103,7 +103,7 @@ export function createCatalogService({ authService } = {}) {
       if (typeof rawTotal !== "string" || !/^(0|[1-9][0-9]*)$/.test(rawTotal)) throw unavailable();
       const total = Number(rawTotal);
       if (!Number.isSafeInteger(total)) throw unavailable();
-      const items = result.rows.map(({ __total, ...item }) => item);
+      const items = result.rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "__total")));
       return { items, total, page: pagination.page, pageSize: pagination.pageSize,
         hasMore: pagination.page * pagination.pageSize < total };
     });

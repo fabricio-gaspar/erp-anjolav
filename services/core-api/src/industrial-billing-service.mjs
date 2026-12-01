@@ -9,7 +9,6 @@ const KEY = /^[A-Za-z0-9:._-]{8,200}$/;
 const bad = () => new ApiError(400, "invalid_request", "Parâmetros de faturamento inválidos.");
 const denied = () => new ApiError(403, "billing_forbidden", "Faturamento não autorizado nesta empresa e operação.");
 const unavailable = () => new ApiError(503, "billing_security_unavailable", "Segurança do faturamento indisponível.");
-const conflict = () => new ApiError(409, "billing_conflict", "Dados de faturamento indisponíveis ou alterados.");
 function fields(value, allowed) {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => !allowed.includes(k))) throw bad();
 }
@@ -85,7 +84,7 @@ export function createIndustrialBillingService({ authService }) {
         from movements group by id,razao_social,cpf_cnpj,classificacao)
       select *,count(*) over()::int as total from grouped order by lower(razao_social),cliente_id limit $4 offset $5`,
       [tenantId, start, end, limit, offset]);
-      return { items: rows.map(({ total, ...item }) => item), total: rows[0]?.total ?? (offset === 0 ? 0 : null) };
+      return { items: rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "total"))), total: rows[0]?.total ?? (offset === 0 ? 0 : null) };
     });
   }
   async function rolls(input) {
@@ -107,7 +106,7 @@ export function createIndustrialBillingService({ authService }) {
         where o.tenant_id=$1::uuid and o.tenant_id=private.current_tenant_id() and o.cliente_id=$2::uuid
           and c.classificacao='industrial' and o.data_retirada between $3::date and $4::date and ${industrial}
         order by o.data_retirada,o.numero,o.id limit $5 offset $6`, [tenantId, customer, start, end, limit, offset]);
-      return { items: rows.map(({ total, ...item }) => item), total: rows[0]?.total ?? (offset === 0 ? 0 : null) };
+      return { items: rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "total"))), total: rows[0]?.total ?? (offset === 0 ? 0 : null) };
     });
   }
   async function invoices(input) {
@@ -121,7 +120,7 @@ export function createIndustrialBillingService({ authService }) {
         where f.tenant_id=$1::uuid and f.tenant_id=private.current_tenant_id() and c.classificacao='industrial'
           and f.operation_type::text='industrial' and f.periodo_inicio<=$3::date and f.periodo_fim>=$2::date
         order by f.created_at desc,f.id desc limit $4 offset $5`, [tenantId,start,end,limit,offset]);
-      return { items: rows.map(({ total, ...item }) => item), total: rows[0]?.total ?? (offset === 0 ? 0 : null) };
+      return { items: rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "total"))), total: rows[0]?.total ?? (offset === 0 ? 0 : null) };
     });
   }
 

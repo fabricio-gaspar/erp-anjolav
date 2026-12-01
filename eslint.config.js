@@ -12,7 +12,7 @@ export default [
     files: ["**/*.{ts,tsx}"],
   })),
   {
-    files: ["services/core-api/**/*.{js,mjs}"],
+    files: ["services/core-api/**/*.{js,mjs}", "scripts/**/*.mjs", "infrastructure/**/*.mjs", "test/**/*.mjs", "src/**/*.test.mjs"],
     languageOptions: {
       globals: globals.node,
     },

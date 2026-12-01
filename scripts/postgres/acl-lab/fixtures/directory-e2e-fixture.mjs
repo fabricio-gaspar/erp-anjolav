@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { hashPassword } from "../../../../services/core-api/src/crypto.mjs";
 
 const bcrypt = createRequire(new URL("../../../../services/core-api/package.json", import.meta.url))("bcryptjs");
 

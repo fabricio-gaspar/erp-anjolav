@@ -91,7 +91,7 @@ async function main() {
       if (bytes.length!==x.sizeBytes || createHash("sha256").update(bytes).digest("hex")!==x.sha256 || !publicAssetImage(bytes,x.mime)) fail("Bytes públicos não conferem com o manifesto.");
       const id=publicAssetId(x.bucket,x.path);
       await writeFile(path.join(store,id),bytes,{flag:"wx",mode:0o600});
-      const { source,...rest }=x; assets.push({ id,...rest });
+      const asset=Object.fromEntries(Object.entries(x).filter(([key])=>key!=="source")); assets.push({ id,...asset });
     }
     await db.query("commit");
     // The catalog is the activation marker and is created only after verification.
