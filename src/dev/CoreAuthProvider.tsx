@@ -3,10 +3,11 @@ import { createCoreAuthClient, type AuthContext as CoreContext, type Authenticat
 import { createCoreCustomerClient, type CustomerSearchArea, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
 import { createCoreOrderAttachmentsClient, type CoreAttachment } from "@/lib/coreOrderAttachmentsClient";
 import type { OrderAttachmentCategory } from "@/lib/orderAttachmentRules";
-import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreCustomerWriteEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreCustomerWriteEnabled, coreIndustrialBillingEnabled } from "./coreDevMode";
 import { createCoreCustomerWriteClient } from "@/lib/coreCustomerWriteClient";
 import { createCorePdvClient } from "@/lib/corePdvClient";
 import { createCoreStockClient } from "@/lib/coreStockClient";
+import { createCoreIndustrialBillingClient } from "@/lib/coreIndustrialBillingClient";
 import { createCoreProductionClient } from "@/lib/coreProductionClient";
 import { createCoreEmployeeClient } from "@/lib/coreEmployeeClient";
 import { createDevPublicAssetClient } from "./corePublicAssets";
@@ -38,6 +39,7 @@ type CoreAuth = {
   resolveOrderAttachment: (tenantId: string, orderId: string, requestId: string, signal?: AbortSignal) => Promise<"committed" | "cancelled">;
   stock: <T>(operation: (client: ReturnType<typeof createCoreStockClient>) => Promise<T>) => Promise<T>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
+  industrialBilling: <T>(operation: (client: ReturnType<typeof createCoreIndustrialBillingClient>) => Promise<T>) => Promise<T>;
   production: <T>(operation: (client: ReturnType<typeof createCoreProductionClient>) => Promise<T>) => Promise<T>;
   customerEditor: <T>(area: CustomerSearchArea, operation: (client: ReturnType<typeof createCoreCustomerWriteClient>, scope: { tenantId: string; area: CustomerSearchArea }) => Promise<T>) => Promise<T>;
   employee: <T>(operation: (client: ReturnType<typeof createCoreEmployeeClient>) => Promise<T>) => Promise<T>;
@@ -74,7 +76,7 @@ function sessionAccountId(accessToken: string): string {
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
-    return { auth, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+    return { auth, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), billing: createCoreIndustrialBillingClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
       files: coreFilesEnabled()
         ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
   });
@@ -263,6 +265,15 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
       if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
       const token = clients.auth.getAccessToken();
       try { return await operation(clients.employees); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
+    industrialBilling: async operation => {
+      if (!coreIndustrialBillingEnabled() || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Faturamento indisponível ou sessão expirada.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.billing); }
       catch (error) {
         if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
         throw error;

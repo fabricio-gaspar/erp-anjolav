@@ -14,10 +14,11 @@ import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
 import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
 import CoreStock from "./CoreStock";
 import CoreProduction from "./CoreProduction";
+import CoreIndustrialBilling from "./CoreIndustrialBilling";
 import CoreOrderAttachments from "./CoreOrderAttachments";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
 import type { ActivationSecret } from "./adminActivationFragment";
@@ -148,6 +149,7 @@ function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavail
         </> : <>
           {pdvAreas.map(operation => <Button key={operation.area} asChild variant="outline"><Link to={getPdvFrontPath(operation.area)}>PDV {operation.label}</Link></Button>)}
           {coreProductionEnabled() && <Button asChild variant="outline"><Link to="/dev/producao">Produção</Link></Button>}
+          {coreIndustrialBillingEnabled() && <Button asChild variant="outline"><Link to="/industrial/faturamento">Faturamento industrial</Link></Button>}
           {coreStockEnabled() && <Button asChild variant="outline"><Link to="/admin/estoque">Estoque Central</Link></Button>}
           {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Button asChild variant="outline"><Link to="/dev/funcionarios">Funcionários</Link></Button>}
           {coreFilesEnabled() && <Button asChild variant="outline"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
@@ -189,6 +191,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
           <Route path="/caixa" element={<CoreRedirect to="/pdv/painel" />} />
         </>}
         {coreCustomerDirectoryEnabled() && <Route path="/clientes" element={<CoreRedirect to="/pdv/industrial/clientes" />} />}
+        {coreIndustrialBillingEnabled() && <Route path="/industrial/faturamento" element={<CoreIndustrialBilling />} />}
         {coreProductionEnabled() && <>
           <Route path="/dev/producao" element={<CoreProductionRoute />} />
           <Route path="/producao" element={<CoreRedirect to="/dev/producao" />} />

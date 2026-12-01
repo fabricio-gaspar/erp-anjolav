@@ -40,6 +40,17 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
   }
   const invalid = () => new CorePdvError("Resposta inválida da API.", null, false);
   return {
+    async listPayments(scope: Scope, orderId: string) {
+      const data = await post("/v1/pdv/payments/list", { ...scope, orderId });
+      if (data.success !== true || !Array.isArray(data.payments) || !data.payments.every((p: unknown) =>
+        object(p) && uuid(p.id) && typeof p.valor === "number" && typeof p.canReverse === "boolean" && typeof p.canEdit === "boolean")) throw invalid();
+      return data.payments as import("@/hooks/usePdvPayments").PdvPaymentSummary[];
+    },
+    async customerCreditSummary(scope: Scope, clientId: string) {
+      const data = await post("/v1/pdv/customers/credit-summary", { ...scope, clientId });
+      if (data.success !== true || !object(data.credit) || typeof data.credit.saldo !== "number" || !Array.isArray(data.credit.lancamentos)) throw invalid();
+      return data.credit as unknown as import("@/hooks/usePdvPayments").PdvCustomerCreditSummary;
+    },
     async openCashRegisters(scope: Scope) {
       const data = await post("/v1/pdv/cash-registers/open", scope);
       if (!Array.isArray(data.items) || data.items.length > 100 || !data.items.every((item: unknown) =>

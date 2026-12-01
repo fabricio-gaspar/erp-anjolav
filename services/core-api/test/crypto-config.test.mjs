@@ -58,3 +58,10 @@ test("configuração recusa cookie seguro em origem HTTP", () => {
   assert.equal(config.dbPoolMax, 8);
   assert.equal(config.corsOrigins.has("https://dev.example.test"), true);
 });
+
+test("consultas financeiras PDV exigem ativação explícita apenas em development", () => {
+  assert.equal(loadConfig(environment()).pdvFinancialReadsEnabled, false);
+  assert.throws(() => loadConfig(environment({ ANJOLAV_PDV_FINANCIAL_READS_ENABLED: 'true' })), /consultas financeiras/);
+  assert.throws(() => loadConfig(environment({ ANJOLAV_APP_ENV: 'production', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_FINANCIAL_READS_ENABLED: 'true' })));
+  assert.equal(loadConfig(environment({ ANJOLAV_APP_ENV: 'development', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_FINANCIAL_READS_ENABLED: 'true' })).pdvFinancialReadsEnabled, true);
+});

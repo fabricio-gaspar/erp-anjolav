@@ -228,7 +228,7 @@ async function createDomestic(client, tenantId, sale) {
   }
 }
 
-export function createPdvService({ authService, offlineEnabled = false }) {
+export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
   async function scoped(input, { modules, tables, readOnly = false }, action) {
     const { tenantId, area } = scope(input);
@@ -471,10 +471,73 @@ export function createPdvService({ authService, offlineEnabled = false }) {
       return result.result;
     });
   }
+  // The Edge actions list_payments and customer_credit_summary are read-only.
+  // Keep all data reads and scope predicates in a single statement each, under
+  // the caller's transaction and RLS. No service-role RPC is released here.
+  async function listPayments(input) {
+    if (!financialReadsEnabled) throw unavailable();
+    keys(input, ["accessToken", "tenantId", "area", "orderId"]);
+    const orderId = id(input.orderId);
+    return scoped(input, { modules: ["caixa"], tables: ["public.ordens_servico", "public.pdv_pagamentos", "public.funcionarios"], readOnly: true }, async ({ client, account, tenantId, area }) => {
+      const { rows } = await client.query(`select
+        (private.is_tenant_admin_member($1::uuid) and private.is_tenant_admin($1::uuid)
+          and private.admin_mfa_satisfied($1::uuid)
+          and (select count(*)=1 from public.funcionarios f where f.tenant_id=$1::uuid and f.user_id=$2::uuid and f.ativo)) as admin,
+        coalesce((select jsonb_agg(jsonb_build_object(
+          'id',p.id,'metodo',p.metodo,'provedor',p.provedor,'momento',p.momento,'status',p.status,
+          'status_provedor',p.status_provedor,'valor',p.valor,'valor_recebido',p.valor_recebido,'troco',p.troco,
+          'parcelas',p.parcelas,'bandeira',p.bandeira,'nsu',p.nsu,'codigo_autorizacao',p.codigo_autorizacao,
+          'confirmado_em',p.confirmado_em,'cancelado_em',p.cancelado_em,'created_at',p.created_at,'metadata',p.metadata)
+          order by p.created_at desc) from public.pdv_pagamentos p
+          where p.tenant_id=o.tenant_id and p.ordem_servico_id=o.id), '[]'::jsonb) as payments
+        from public.ordens_servico o where o.id=$3::uuid and o.tenant_id=$1::uuid
+          and o.tenant_id=private.current_tenant_id() and auth.uid()=$2::uuid
+          and private.has_any_module_access(array['caixa']::text[]) and private.can_access_area($4::text)
+          and (select count(*)=1 from public.funcionarios f where f.tenant_id=$1::uuid and f.user_id=$2::uuid and f.ativo)
+          and (case when o.operation_type::text='industrial' then 'industrial'
+                    when o.operation_type::text='domestico' then 'residencial'
+                    when o.origem='loja' then 'residencial' else o.origem::text end)=$4::text`, [tenantId, account.id, orderId, area]);
+      if (rows.length !== 1 || !Array.isArray(rows[0].payments)) throw missing();
+      const admin = rows[0].admin === true;
+      const payments = rows[0].payments.map(p => {
+        const reversible = ['CONFIRMADO', 'EM_REVISAO'].includes(p.status);
+        const manual = ['MANUAL', 'LEGACY'].includes(p.provedor);
+        const reason = p.status === 'ESTORNADO' ? 'Pagamento já estornado'
+          : ['ASAAS', 'TERMINAL_EXTERNO'].includes(p.provedor) ? 'Exige estorno no provedor externo'
+          : p.metodo === 'FIDELIDADE' ? 'Exige reversão específica dos pontos' : undefined;
+        return { ...p, valor_alocado: Number(p.valor) || 0, valor_nao_alocado: 0,
+          canReverse: admin && reversible && (manual || p.provedor === 'CREDITO_CLIENTE') && p.metodo !== 'FIDELIDADE',
+          canEdit: admin && reversible && manual && p.metodo !== 'FIDELIDADE',
+          ...(reason ? { reversalUnavailableReason: reason } : {}) };
+      });
+      return { success: true, payments };
+    });
+  }
+  async function customerCreditSummary(input) {
+    if (!financialReadsEnabled) throw unavailable();
+    keys(input, ["accessToken", "tenantId", "area", "clientId"]);
+    const clientId = id(input.clientId);
+    return scoped(input, { modules: ["caixa"], tables: ["public.clientes", "public.pdv_credit_accounts", "public.pdv_credit_ledger", "public.funcionarios"], readOnly: true }, async ({ client, account, tenantId, area }) => {
+      const { rows } = await client.query(`select jsonb_build_object(
+        'saldo',coalesce((select a.balance from public.pdv_credit_accounts a
+          where a.tenant_id=c.tenant_id and a.client_id=c.id),0),
+        'lancamentos',coalesce((select jsonb_agg(jsonb_build_object('id',l.id,'tipo',l.entry_type,'valor',l.amount,
+          'saldoApos',l.balance_after,'formaPagamento',l.payment_method,'descricao',l.reason,'rolId',l.order_id,'criadoEm',l.created_at)
+          order by l.created_at desc) from (select id,entry_type,amount,balance_after,payment_method,reason,order_id,created_at
+          from public.pdv_credit_ledger where tenant_id=c.tenant_id and client_id=c.id order by created_at desc limit 20) l), '[]'::jsonb)) as credit
+        from public.clientes c where c.id=$3::uuid and c.tenant_id=$1::uuid and c.tenant_id=private.current_tenant_id()
+          and c.ativo and auth.uid()=$2::uuid and private.has_any_module_access(array['caixa']::text[])
+          and private.can_access_area($4::text) and private.can_access_area(c.classificacao)
+          and (select count(*)=1 from public.funcionarios f where f.tenant_id=$1::uuid and f.user_id=$2::uuid and f.ativo)
+          and (($4='industrial' and c.classificacao='industrial') or ($4='residencial' and c.classificacao in ('residencial','domestico')))`, [tenantId, account.id, clientId, area]);
+      if (rows.length !== 1 || !object(rows[0].credit) || !Array.isArray(rows[0].credit.lancamentos)) throw missing();
+      return { success: true, credit: rows[0].credit };
+    });
+  }
   async function offlineCreate(input) {
     if (!object(input)) throw failure();
     const { expectedActorId, ...sale } = input;
     return create(sale, true, id(expectedActorId));
   }
-  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, close, position });
+  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, close, position, listPayments, customerCreditSummary });
 }

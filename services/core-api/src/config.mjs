@@ -75,6 +75,8 @@ export function loadConfig(environment = process.env) {
   if (pdvEnabled && appEnvironment === "production") fail("O PDV em migração não está habilitado para produção.");
   const employeeManageEnabled = boolean(environment.ANJOLAV_EMPLOYEE_MANAGE_ENABLED, false, "ANJOLAV_EMPLOYEE_MANAGE_ENABLED");
   if (employeeManageEnabled && appEnvironment !== "development") fail("Gestão própria de funcionários exige development.");
+  const pdvFinancialReadsEnabled = boolean(environment.ANJOLAV_PDV_FINANCIAL_READS_ENABLED, false, "ANJOLAV_PDV_FINANCIAL_READS_ENABLED");
+  if (pdvFinancialReadsEnabled && (!pdvEnabled || appEnvironment !== "development")) fail("As consultas financeiras do PDV exigem PDV habilitado em development.");
   const pdvOfflineEnabled = boolean(environment.ANJOLAV_PDV_OFFLINE_ENABLED, false, "ANJOLAV_PDV_OFFLINE_ENABLED");
   if (pdvOfflineEnabled && (!pdvEnabled || appEnvironment !== "development")) fail("A fila PDV exige PDV habilitado em development.");
   const adminActivationEnabled = boolean(environment.ANJOLAV_ADMIN_ACTIVATION_ENABLED, false, "ANJOLAV_ADMIN_ACTIVATION_ENABLED");
@@ -184,6 +186,7 @@ export function loadConfig(environment = process.env) {
     pdvEnabled,
     employeeManageEnabled,
     pdvOfflineEnabled,
+    pdvFinancialReadsEnabled,
     stockEnabled,
     productionFlowEnabled,
     authTokenDelivery: deliveryMode,
