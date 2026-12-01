@@ -196,10 +196,44 @@ test("Clientes DEV: gravação HTTP, gatilhos reais, concorrência e isolamento"
       restricted.release();
     }
 
+    // Authorization dependencies are part of the write contract too: a change
+    // to their RLS must fail closed even when this actor still has access.
+    await owner.query("alter table public.tenant_memberships disable row level security");
+    try {
+      const contextUnavailable = await post("customers/edit/addresses", savedRef, token, 503);
+      assert.equal(contextUnavailable.code, "customer_write_security_unavailable");
+    } finally {
+      await owner.query("alter table public.tenant_memberships enable row level security");
+    }
+    assert.equal((await list()).items.length, 2);
+    await owner.query("alter policy anjolav_ctx_memberships on public.tenant_memberships using (true)");
+    try {
+      const contextUnavailable = await post("customers/edit/addresses", savedRef, token, 503);
+      assert.equal(contextUnavailable.code, "customer_write_security_unavailable");
+    } finally {
+      await owner.query("alter policy anjolav_ctx_memberships on public.tenant_memberships using (user_id=(select auth.uid()))");
+    }
+    assert.equal((await list()).items.length, 2);
+    await owner.query("grant create on schema private to authenticated");
+    try {
+      const contextUnavailable = await post("customers/edit/addresses", savedRef, token, 503);
+      assert.equal(contextUnavailable.code, "customer_write_security_unavailable");
+    } finally {
+      await owner.query("revoke create on schema private from authenticated");
+    }
+    assert.equal((await list()).items.length, 2);
+
     // Fingerprint drift blocks even a user who has the required module and area.
     await owner.query("alter table public.enderecos_clientes disable trigger normalize_client_address");
     const unavailable = await post("customers/edit/addresses", savedRef, token, 503);
     assert.equal(unavailable.code, "customer_write_security_unavailable");
+    await owner.query("alter table public.enderecos_clientes enable trigger normalize_client_address");
+    assert.equal((await list()).items.length, 2);
+    // Last: REVOKE of a table privilege also changes existing column grants.
+    // The enclosing disposable database is discarded instead of repairing ACLs.
+    await owner.query("grant select on public.tenant_memberships to anjolav_context_owner");
+    const aclUnavailable = await post("customers/edit/addresses", savedRef, token, 503);
+    assert.equal(aclUnavailable.code, "customer_write_security_unavailable");
   } finally {
     if (server?.listening) await new Promise(resolve => server.close(resolve));
     await pool.end();

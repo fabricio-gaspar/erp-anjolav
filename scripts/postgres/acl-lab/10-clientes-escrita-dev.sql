@@ -156,6 +156,58 @@ BEGIN
     RAISE EXCEPTION 'Policies de cadastro divergentes: %', mismatched;
   END IF;
 
+  -- The context owner's RLS is part of authorization. Do not record an
+  -- already-weakened policy or disabled RLS as a trusted fingerprint.
+  WITH expected(rel, name, digest) AS (VALUES
+    ('public.tenant_memberships','anjolav_ctx_memberships','6a6b7c2a3a520c44377894171204e8d2'),
+    ('public.tenants','anjolav_ctx_tenants','8518d1cc4aaf146bbd07d5659ad75ead'),
+    ('public.platform_administrators','anjolav_ctx_platform','6a6b7c2a3a520c44377894171204e8d2'),
+    ('public.tenant_security_settings','anjolav_ctx_security','491e63dd6c70e5678ce5bf05b1926e53'),
+    ('public.area_permissoes','anjolav_ctx_areas','6a6b7c2a3a520c44377894171204e8d2'),
+    ('public.funcionarios','anjolav_ctx_employees','6a6b7c2a3a520c44377894171204e8d2'),
+    ('public.modulo_permissoes','anjolav_ctx_modules','e84c03a66664f34970460ebbdfc44d7e')
+  ), actual AS (
+    SELECT p.polrelid::regclass::text AS rel, p.polname::text AS name, p.polcmd,
+      p.polpermissive, p.polroles, p.polwithcheck, md5(pg_get_expr(p.polqual,p.polrelid)) AS digest
+    FROM pg_policy p WHERE p.polrelid IN (SELECT to_regclass(rel) FROM expected)
+      AND (0=ANY(p.polroles) OR 'anjolav_context_owner'::regrole::oid=ANY(p.polroles))
+  )
+  SELECT string_agg(coalesce(e.rel,a.rel) || '.' || coalesce(e.name,a.name), ', ') INTO mismatched
+  FROM expected e FULL JOIN actual a USING (rel,name)
+  WHERE a.polcmd IS DISTINCT FROM 'r' OR a.polpermissive IS DISTINCT FROM true
+    OR a.polroles IS DISTINCT FROM ARRAY['anjolav_context_owner'::regrole::oid]
+    OR a.polwithcheck IS NOT NULL OR a.digest IS DISTINCT FROM e.digest;
+  IF mismatched IS NOT NULL OR EXISTS (
+    SELECT FROM (VALUES ('public.tenant_memberships'),('public.tenants'),('public.platform_administrators'),
+      ('public.tenant_security_settings'),('public.area_permissoes'),('public.funcionarios'),('public.modulo_permissoes')) e(rel)
+    LEFT JOIN pg_class c ON c.oid=to_regclass(e.rel)
+    WHERE c.oid IS NULL OR NOT c.relrowsecurity OR pg_has_role('anjolav_context_owner',c.relowner,'MEMBER')
+  ) THEN
+    RAISE EXCEPTION 'RLS de contexto divergente: %', mismatched;
+  END IF;
+  IF EXISTS (
+    SELECT FROM (VALUES
+      ('public.tenant_memberships',ARRAY['tenant_id','user_id','enabled','is_active','role']),
+      ('public.tenants',ARRAY['id','status','nome','slug']),
+      ('public.platform_administrators',ARRAY['user_id','active']),
+      ('public.tenant_security_settings',ARRAY['tenant_id','require_mfa_for_admins','updated_at']),
+      ('public.area_permissoes',ARRAY['user_id','tenant_id','area']),
+      ('public.funcionarios',ARRAY['id','user_id','tenant_id','ativo']),
+      ('public.modulo_permissoes',ARRAY['funcionario_id','tenant_id','tem_acesso','modulo_key'])
+    ) e(rel, allowed) JOIN pg_attribute a ON a.attrelid=to_regclass(e.rel) AND a.attnum>0 AND NOT a.attisdropped
+    WHERE has_column_privilege('anjolav_context_owner',a.attrelid,a.attnum,'SELECT') IS DISTINCT FROM (a.attname::text=ANY(e.allowed))
+       OR has_column_privilege('anjolav_context_owner',a.attrelid,a.attnum,'INSERT,UPDATE,REFERENCES')
+       OR has_table_privilege('anjolav_context_owner',a.attrelid,'DELETE,TRUNCATE,TRIGGER')
+  ) OR EXISTS (
+    SELECT FROM pg_namespace n
+    CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a
+    LEFT JOIN pg_roles r ON r.oid=a.grantee
+    WHERE n.nspname IN ('public','private','auth') AND a.privilege_type='CREATE'
+      AND a.grantee<>n.nspowner AND (a.grantee=0 OR NOT coalesce(r.rolsuper,false))
+  ) THEN
+    RAISE EXCEPTION 'ACL de contexto divergente';
+  END IF;
+
   IF EXISTS (
     SELECT FROM pg_class c
     WHERE c.oid IN ('public.clientes'::regclass, 'public.enderecos_clientes'::regclass, 'private.pdv_cliente_termos'::regclass)
@@ -321,10 +373,14 @@ CREATE FUNCTION private.customer_write_signature_dev() RETURNS text
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $fn$
   WITH rels AS (
     SELECT oid, relname, relowner, relrowsecurity, relforcerowsecurity, relacl FROM pg_class
-    WHERE oid IN ('public.clientes'::regclass, 'public.enderecos_clientes'::regclass, 'private.pdv_cliente_termos'::regclass)
+    WHERE oid IN ('public.clientes'::regclass, 'public.enderecos_clientes'::regclass, 'private.pdv_cliente_termos'::regclass,
+      'public.tenant_memberships'::regclass, 'public.tenants'::regclass, 'public.platform_administrators'::regclass,
+      'public.tenant_security_settings'::regclass, 'public.area_permissoes'::regclass,
+      'public.funcionarios'::regclass, 'public.modulo_permissoes'::regclass)
   ), triggers AS (
     SELECT t.* FROM pg_trigger t JOIN rels r ON r.oid=t.tgrelid
-    WHERE NOT t.tgisinternal AND (r.relname='pdv_cliente_termos' OR t.tgtype & 20 <> 0)
+    WHERE NOT t.tgisinternal AND (r.relname='pdv_cliente_termos'
+      OR (r.relname IN ('clientes','enderecos_clientes') AND t.tgtype & 20 <> 0))
   ), functions AS (
     SELECT p.* FROM pg_proc p
     WHERE p.oid IN (SELECT tgfoid FROM triggers)
@@ -333,6 +389,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $fn$
                     'private.pdv_normalizar_termo(text)'::regprocedure, 'private.customer_address_scope_dev(uuid,uuid,text)'::regprocedure)
   ), parts AS (
     SELECT jsonb_build_array(r.relname,r.relowner::regrole::text,r.relrowsecurity,r.relforcerowsecurity,r.relacl) AS part FROM rels r
+    UNION ALL SELECT jsonb_build_array('schema',n.nspname,n.nspowner::regrole::text,n.nspacl)
+      FROM pg_namespace n WHERE n.nspname IN ('public','private','auth')
     UNION ALL SELECT jsonb_build_array(r.relname,a.attname,a.attnotnull,a.attacl,pg_get_expr(d.adbin,d.adrelid))
       FROM rels r JOIN pg_attribute a ON a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped
       LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
@@ -356,7 +414,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog AS $fn$
               FROM pg_auth_members m WHERE m.roleid=r.oid ORDER BY 1),
         ARRAY(SELECT n.nspname FROM pg_namespace n WHERE n.nspname IN ('public','private','auth')
               AND has_schema_privilege(r.oid,n.oid,'CREATE') ORDER BY 1))
-      FROM pg_roles r WHERE r.rolname IN ('anjolav_api','authenticated','anjolav_acl_quarantine',
+      FROM pg_roles r WHERE r.rolname IN ('anjolav_api','authenticated','anjolav_acl_quarantine','anjolav_context_owner',
         'anjolav_customer_duplicate_owner','anjolav_customer_index_owner','anjolav_customer_price_owner')
   )
   SELECT md5(string_agg(part::text, E'\n' ORDER BY part::text COLLATE "C")) FROM parts
