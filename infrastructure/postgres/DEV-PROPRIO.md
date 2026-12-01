@@ -14,6 +14,11 @@ comprova o acesso dos usuários reais nem homologa o ERP ou seus fluxos de
 gravação. Os quatro arquivos do bucket público foram conferidos e preparados,
 mas ainda não estão publicados. Não usar como produção nem desativar a origem.
 
+Em 30/11/2026, as contagens e um resumo das linhas completas de clientes,
+produtos, endereços e ordens conferiram entre a origem e a cópia DEV. A
+comparação cobre somente essas quatro tabelas naquele instante; não substitui
+o backup e a sincronização final de todas as tabelas e arquivos na virada.
+
 `backup-dev-proprio` registra o backup local diário do banco, roles sem senhas
 e os arquivos privados e públicos já importados. A restauração do dump com owners e ACL foi
 ensaiada em laboratório cujos roles correspondentes já estavam presentes;
