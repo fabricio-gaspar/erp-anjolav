@@ -1,0 +1,10 @@
+[Unit]
+Description=Backup diario do DEV proprio
+
+[Timer]
+OnCalendar=*-*-* 04:45:00
+Persistent=true
+Unit=anjolav-dev-proprio-backup.service
+
+[Install]
+WantedBy=timers.target

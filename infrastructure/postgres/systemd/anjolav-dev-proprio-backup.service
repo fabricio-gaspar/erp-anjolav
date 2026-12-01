@@ -1,0 +1,8 @@
+[Unit]
+Description=Backup local do banco DEV proprio e anexos
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/srv/anjolav/dev/backup-dev-proprio.sh

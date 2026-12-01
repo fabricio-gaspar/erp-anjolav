@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Backup local do DEV proprio; nao inclui credenciais nem dados atuais do Supabase.
+set -Eeuo pipefail
+umask 077
+root=/srv/anjolav/backups/dev-proprio
+install -d -m 700 "$root"
+exec 9>/run/lock/anjolav-dev-proprio-backup.lock
+flock -n 9 || { echo 'Backup em andamento.' >&2; exit 1; }
+stage=$(mktemp -d "$root/.preparando.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+docker exec anjolav-dev-proprio-db pg_dump -U postgres -Fc anjolav_dev_proprio > "$stage/dev-proprio.dump"
+docker exec -i anjolav-dev-proprio-db pg_restore --list < "$stage/dev-proprio.dump" >/dev/null
+docker exec anjolav-dev-proprio-db pg_dumpall -U postgres --globals-only --no-role-passwords > "$stage/roles.sql"
+tar -C /srv/anjolav/dev/file-runtime -czf "$stage/anexos.tar.gz" store manifest.json
+tar -tzf "$stage/anexos.tar.gz" >/dev/null
+printf '%s\n' 'Backup local do DEV proprio. Credenciais nao incluidas; os anexos sao copia datada e ainda nao estao ativos.' > "$stage/LEIA-ME.txt"
+(cd "$stage" && sha256sum dev-proprio.dump roles.sql anexos.tar.gz LEIA-ME.txt > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+target="$root/$(date -u +%Y%m%dT%H%M%SZ)"
+test ! -e "$target"
+mv -- "$stage" "$target"
+trap - EXIT
+printf 'Backup local DEV: %s\n' "$target"
