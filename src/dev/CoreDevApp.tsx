@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
+import CoreCustomerDirectory from "./CoreCustomerDirectory";
 import { coreAdminActivationEnabled, coreDevOrigin } from "./coreDevMode";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
 import type { ActivationSecret } from "./adminActivationFragment";
@@ -81,6 +82,7 @@ function CoreProtectedRoute() {
     <div className="space-y-4">
       <Alert><AlertTitle>Área ainda não migrada</AlertTitle><AlertDescription>As demais permissões, dados e operações desta área ainda dependem do Supabase. O acesso permanece bloqueado neste modo.</AlertDescription></Alert>
       <Button asChild variant="outline" className="w-full"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
+      {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/domestico/clientes">Consultar clientes</Link></Button>}
       {import.meta.env.VITE_DEV_PDV === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/dev">Abrir PDV DEV</Link></Button>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
@@ -112,6 +114,8 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
       <Route path="/forgot-password" element={<CoreForgotPassword />} />
       <Route path="/" element={<CoreEntry />} />
       <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
+      {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/domestico/clientes" element={<CoreCustomerDirectory area="residencial" />} />}
+      {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/industrial/clientes" element={<CoreCustomerDirectory area="industrial" />} />}
       {import.meta.env.VITE_DEV_PDV === "core" && <Route path="/pdv/dev" element={<CorePdv />} />}
       <Route path="*" element={<CoreProtectedRoute />} />
     </Routes></BrowserRouter></CoreAuthProvider>;

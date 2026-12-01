@@ -45,7 +45,7 @@ export function createCoreCustomerClient({ baseUrl, authClient, fetch: fetchImpl
   if (typeof authClient?.getAccessToken !== "function") throw new Error("Cliente de autenticação inválido.");
   const origin = url.origin;
 
-  async function search(input: CustomerSearchInput, signal?: AbortSignal): Promise<CustomerSearchResult> {
+  async function search(input: CustomerSearchInput, signal?: AbortSignal, directory = false): Promise<CustomerSearchResult> {
     if (!isObject(input) || typeof input.tenantId !== "string" || !UUID.test(input.tenantId) ||
         (input.area !== "residencial" && input.area !== "industrial") || typeof input.term !== "string" ||
         input.term.length > 2048 || input.term.includes("\0") ||
@@ -57,7 +57,7 @@ export function createCoreCustomerClient({ baseUrl, authClient, fetch: fetchImpl
 
     let response: Response;
     try {
-      response = await fetchImpl(`${origin}/v1/customers/search`, {
+      response = await fetchImpl(`${origin}${directory ? "/v1/customers/directory/search" : "/v1/customers/search"}`, {
         method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
         body: JSON.stringify({ tenantId: input.tenantId, area: input.area, term: input.term }),
@@ -87,5 +87,6 @@ export function createCoreCustomerClient({ baseUrl, authClient, fetch: fetchImpl
   }
   return {
     search,
+    directory: (input: CustomerSearchInput, signal?: AbortSignal) => search(input, signal, true),
   };
 }

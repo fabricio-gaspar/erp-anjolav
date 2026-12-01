@@ -24,6 +24,7 @@ type CoreAuth = {
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
   search: (input: CustomerSearchInput, signal?: AbortSignal) => Promise<CustomerSearchResult>;
+  directory: (input: CustomerSearchInput, signal?: AbortSignal) => Promise<CustomerSearchResult>;
   listOrderAttachments: (orderId: string, tenantId: string, signal?: AbortSignal) => Promise<OrderAttachmentListItem[]>;
   readOrderAttachment: (path: string, tenantId: string, signal?: AbortSignal) => Promise<Blob>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
@@ -105,11 +106,11 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     };
   }, [state.phase, state.expiresAt]);
 
-  async function searchCustomers(input: CustomerSearchInput, signal?: AbortSignal) {
+  async function searchCustomers(input: CustomerSearchInput, signal?: AbortSignal, directory = false) {
     if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
     const requestToken = clients.auth.getAccessToken();
     try {
-      return await clients.customers.search(input, signal);
+      return await (directory ? clients.customers.directory(input, signal) : clients.customers.search(input, signal));
     } catch (error) {
       if (!signal?.aborted && requestToken && requestToken === clients.auth.getAccessToken() &&
           typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
@@ -202,6 +203,7 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
       } finally { reset(); }
     }),
     search: (input, signal) => searchCustomers(input, signal),
+    directory: (input, signal) => searchCustomers(input, signal, true),
     listOrderAttachments: (orderId, tenantId, signal) => withFiles(signal, files => files.list(orderId, tenantId, signal)),
     readOrderAttachment: (path, tenantId, signal) => withFiles(signal, files => files.read(path, tenantId, signal)),
     pdv: async operation => {

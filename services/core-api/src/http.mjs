@@ -227,14 +227,16 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
           term: payload.term,
         });
         json(response, 200, { data: result });
-      } else if (["POST /v1/customers/get", "POST /v1/customers/addresses"].includes(key)) {
+      } else if (["POST /v1/customers/directory/search", "POST /v1/customers/get", "POST /v1/customers/addresses"].includes(key)) {
         const accessToken = bearer(request);
         if (!customerDetails) throw new ApiError(503, "customer_details_unavailable", "Consulta de cliente indisponível.");
         const payload = await body(request, config.requestBodyLimitBytes);
-        if (Object.keys(payload).some((name) => !["tenantId", "area", "customerId"].includes(name))) {
+        const isDirectory = key === "POST /v1/customers/directory/search";
+        const allowed = isDirectory ? ["tenantId", "area", "term"] : ["tenantId", "area", "customerId"];
+        if (Object.keys(payload).some((name) => !allowed.includes(name))) {
           throw new ApiError(400, "invalid_request", "Referência do cliente inválida.");
         }
-        const handler = key === "POST /v1/customers/get" ? customerDetails.get : customerDetails.addresses;
+        const handler = isDirectory ? customerDetails.directory : key === "POST /v1/customers/get" ? customerDetails.get : customerDetails.addresses;
         json(response, 200, { data: await handler({ ...payload, accessToken }) });
       } else if (["POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
         "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position"].includes(key)) {

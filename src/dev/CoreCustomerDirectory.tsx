@@ -1,5 +1,4 @@
-// Not routed: the current endpoint authorizes PDV searches for several modules,
-// but does not establish the separate `clientes` permission required by ERP routes.
+// The directory uses its own endpoint, which checks the clientes module.
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, Navigate } from "react-router-dom";
@@ -24,7 +23,7 @@ function Directory({ area, employeeId, tenantId, scope }: { area: CustomerSearch
   const query = usePdvCustomerOnlineSearch({
     actorId: employeeId, tenantId, area, term, cacheScope: scope, staleTimeMs: 0, gcTimeMs: 0,
     enabled: Boolean(trimmed && trimmed === term),
-    search: async (params, signal) => (await auth.search(params, signal)).items,
+    search: async (params, signal) => (await auth.directory(params, signal)).items,
   });
   const waiting = Boolean(trimmed) && (trimmed !== term || query.isFetching);
   const rows = trimmed && trimmed === term && !waiting && !query.isError ? query.data ?? [] : [];
