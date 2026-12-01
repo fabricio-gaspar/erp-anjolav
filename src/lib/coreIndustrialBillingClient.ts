@@ -17,10 +17,26 @@ const decimal = (value: unknown) => value === null || (typeof value === "number"
 const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
 const uuid = (value: unknown) => text(value) && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
+export function validBillingPeriod(start: string, end: string): boolean {
+  const parse = (value: string) => {
+    if (value.startsWith("0000-") || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+    const time = Date.parse(`${value}T00:00:00Z`);
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : NaN;
+  };
+  const first = parse(start), last = parse(end);
+  return Number.isFinite(first) && Number.isFinite(last) && first <= last && last - first <= 366 * 86400000;
+}
+
 export function createCoreIndustrialBillingClient(baseUrl: string, auth: Pick<ReturnType<typeof createCoreAuthClient>, "getAccessToken">, fetchImpl: typeof fetch = fetch) {
   async function query<T>(path: string, input: Period & { clientId?: string }, valid: (value: unknown) => boolean, signal?: AbortSignal): Promise<Page<T>> {
     const token = auth.getAccessToken();
     if (!token) throw new CoreIndustrialBillingError("Entre novamente para continuar.", 401);
+    if (!uuid(input.tenantId) || !validBillingPeriod(input.start, input.end) ||
+        !Number.isInteger(input.page) || input.page < 1 || input.page > 10000 ||
+        !Number.isInteger(input.size) || input.size < 1 || input.size > 100 ||
+        (input.clientId !== undefined && !uuid(input.clientId))) {
+      throw new CoreIndustrialBillingError("Parâmetros de faturamento inválidos.", 400);
+    }
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}${path}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(input), signal });

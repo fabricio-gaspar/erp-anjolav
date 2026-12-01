@@ -42,3 +42,19 @@ test('faturas utilizam o endpoint próprio e mantêm valores precisos', async ()
   });
   assert.equal((await api.invoices(input)).items[0].valor_total, '1234567890.10');
 });
+
+test('bloqueia filtros inválidos sem enviar requisição', async () => {
+  let calls = 0;
+  const api = createCoreIndustrialBillingClient('http://localhost:3000', { getAccessToken: () => 'token' }, async () => { calls++; throw new Error('não deveria enviar'); });
+  for (const invalid of [
+    { ...input, start: '2026-02-30' },
+    { ...input, start: '0000-01-01' },
+    { ...input, start: '2026-02-01', end: '2026-01-01' },
+    { ...input, start: '2024-01-01', end: '2025-01-02' },
+    { ...input, page: 0 },
+    { ...input, size: 101 },
+    { ...input, tenantId: 'invalid' },
+  ]) await assert.rejects(api.clients(invalid), e => e.status === 400);
+  await assert.rejects(api.rolls({ ...input, clientId: 'invalid' }), e => e.status === 400);
+  assert.equal(calls, 0);
+});

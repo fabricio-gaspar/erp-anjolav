@@ -14,7 +14,7 @@ function fields(value, allowed) {
 }
 function id(value) { if (typeof value !== "string" || !UUID.test(value)) throw bad(); return value.toLowerCase(); }
 function date(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad();
+  if (typeof value !== "string" || value.startsWith("0000-") || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad();
   const parsed = new Date(`${value}T00:00:00Z`);
   if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value) throw bad();
   return value;
@@ -42,6 +42,22 @@ function amount(value) {
 const common = ["accessToken", "tenantId"];
 const listingTables = ["public.ordens_servico", "public.clientes", "public.lancamentos"];
 const industrial = "lower(coalesce(o.origem, 'industrial')) not in ('residencial','loja') and (o.operation_type is null or o.operation_type::text = 'industrial')";
+// This is a preliminary screen only. Issue also validates item snapshots and
+// authorization inside the transaction; a null reason is not an approval.
+const blockingReason = `case
+  when not coalesce(c.ativo, false) then 'Cliente inativo'
+  when o.origem is distinct from 'industrial' or o.operation_type::text is distinct from 'industrial' then 'Origem ou operação não industrial'
+  when o.status is null or o.status in ('','cancelada','cancelado') then 'ROL cancelado ou sem status'
+  when o.condicao_pagamento is distinct from 'faturado' then 'Pagamento fora do faturamento'
+  when coalesce(o.valor_total,0)<=0 or o.valor_total::text in ('NaN','Infinity','-Infinity') then 'Valor inválido'
+  when coalesce(o.valor_pago,0)<>0 or coalesce(o.status_pagamento,'pendente') in ('pago','cancelado') then 'ROL pago ou cancelado'
+  when l.id is null then 'Lançamento ausente'
+  when l.cliente_id is distinct from o.cliente_id then 'Cliente do lançamento divergente'
+  when l.fatura_id is not null or l.status='faturado' then 'Já incluído em fatura'
+  when l.status is distinct from 'pendente' then 'Lançamento indisponível'
+  when l.valor_total is distinct from o.valor_total or l.valor_total<>trunc(l.valor_total,2)
+    or l.valor_total::text in ('NaN','Infinity','-Infinity') then 'Valor do lançamento divergente'
+  else null end`;
 
 export function createIndustrialBillingService({ authService }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
@@ -71,9 +87,7 @@ export function createIndustrialBillingService({ authService }) {
     return scoped(input, { tables: listingTables, readOnly: true }, async ({ client, tenantId }) => {
       const { rows } = await client.query(`with movements as (
         select c.id,c.razao_social,c.cpf_cnpj,c.classificacao,o.valor_total,
-          (o.condicao_pagamento='faturado' and o.status<>'cancelada' and coalesce(o.valor_total,0)>0
-           and coalesce(o.valor_pago,0)=0 and coalesce(o.status_pagamento,'pendente')<>'pago'
-           and l.id is not null and l.status='pendente' and l.fatura_id is null) as elegivel
+          (${blockingReason} is null) as elegivel
         from public.ordens_servico o join public.clientes c on c.id=o.cliente_id and c.tenant_id=o.tenant_id
         left join public.lancamentos l on l.ordem_servico_id=o.id and l.tenant_id=o.tenant_id
         where o.tenant_id=$1::uuid and o.tenant_id=private.current_tenant_id()
@@ -93,13 +107,7 @@ export function createIndustrialBillingService({ authService }) {
     return scoped(input, { tables: listingTables, readOnly: true }, async ({ client, tenantId }) => {
       const { rows } = await client.query(`select o.id as ordem_id,o.numero,o.data_retirada,o.status,o.condicao_pagamento,
         o.valor_total,o.valor_pago,l.id as lancamento_id,l.fatura_id,
-        case when o.status='cancelada' then 'ROL cancelado'
-          when o.condicao_pagamento is distinct from 'faturado' then 'Pagamento fora do faturamento'
-          when coalesce(o.valor_total,0)<=0 then 'Valor inválido'
-          when coalesce(o.valor_pago,0)>0 or o.status_pagamento='pago' then 'ROL já pago'
-          when l.id is null then 'Lançamento ausente'
-          when l.fatura_id is not null or l.status='faturado' then 'Já incluído em fatura'
-          when l.status<>'pendente' then 'Lançamento indisponível' else null end as motivo_bloqueio,
+        ${blockingReason} as motivo_bloqueio,
         count(*) over()::int as total
         from public.ordens_servico o join public.clientes c on c.id=o.cliente_id and c.tenant_id=o.tenant_id
         left join public.lancamentos l on l.ordem_servico_id=o.id and l.tenant_id=o.tenant_id
