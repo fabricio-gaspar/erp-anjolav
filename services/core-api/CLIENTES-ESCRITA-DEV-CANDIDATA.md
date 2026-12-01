@@ -1,3 +1,6 @@
+> Atualização: a integração dos formulários reais e das leituras sob RLS está
+> descrita em `CLIENTES-ERP-INTEGRACAO-DEV.md`. A gravação permanece bloqueada.
+
 # Clientes e endereços: integração candidata no clone DEV
 
 O serviço `customer-write-service.mjs` prepara leitura para edição, revisão de
@@ -10,20 +13,20 @@ mesmo cliente e empresa. A criação e a edição não oferecem exclusão.
 
 Ambas as flags `ANJOLAV_CUSTOMER_WRITE_ENABLED` e
 `VITE_DEV_CUSTOMER_WRITE` estão desativadas por padrão; o frontend exige também
-ponte de autenticação DEV local. Mesmo com flags ativas, **o serviço rejeita
-operações**: `TRIGGER_AUDIT_COMPLETE` é falso e as verificações atuais recusam
-triggers SECURITY DEFINER. O esquema conhecido tem triggers desse tipo; remover
+ponte de autenticação DEV local. Leituras e revisão usam SELECT sob RLS quando
+os grants e policies necessários estão disponíveis. Mesmo com flags ativas,
+**o serviço rejeita gravações**: `TRIGGER_AUDIT_COMPLETE` é falso e as verificações
+atuais recusam triggers SECURITY DEFINER. O esquema conhecido tem triggers desse tipo; remover
 triggers para passar pelo guard não é solução, pois pode perder indexação e
 prevenção de duplicidade. O booleano não é substituto de uma verificação de
 fingerprints, owners, dependências e privilégios na operação. Não habilite até
 implementar e validar essa proteção no clone.
 
 Os hooks de `useClientes` estão conectados à sessão do `AuthContext` e à API
-quando a opção DEV correspondente estiver ativa. O `ProtectedRoute` ainda
-bloqueia a página legada de clientes em modo core: diretório, layout, permissões,
-drafts, endereços, chamadas auxiliares e outras abas ainda dependem do cliente
-legado. Portanto esta entrega **não disponibiliza cadastro operacional**; os
-endpoints e hooks são candidatos para revisão, e as chamadas bloqueadas não
+quando a opção DEV correspondente estiver ativa. O `ProtectedRoute` permite as
+rotas de clientes domésticos/industriais após validar o acesso pela API; os
+formulários reais de dados e endereço são reutilizados. A gravação continua
+bloqueada e as demais abas legadas ainda não foram migradas; as chamadas não
 recaem no Supabase. Exclusão de endereço e demais operações não foram migradas.
 
 A evidência recebida sobre SELECT parcial, ausência de SELECT de endereços e
@@ -31,9 +34,8 @@ quarentena de `private.can_access_client(uuid)` está documentada junto com os
 arquivos de inventário e rascunho de ACL bloqueado em
 `scripts/postgres/acl-lab/customer-write-candidate/README.md`. A alternativa
 invoker é mais restritiva em alguns casos e ainda não foi validada no clone;
-nenhuma policy, função, role ou grant foi aplicada. A revisão de duplicidades
-chama função SECURITY INVOKER cujo corpo, dependências e privilégios também
-precisam de fingerprint e auditoria antes do uso.
+nenhuma policy, função, role ou grant foi aplicada. A revisão de duplicidades usa SELECT direto sob RLS, restrito à área visível,
+e não substitui a prevenção concorrente de duplicidade entre áreas.
 
 Antes de qualquer liberação são necessários: resolver ACLs por coluna e função
 de policy sem desbloquear a quarentena inadvertidamente; auditar todos os

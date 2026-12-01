@@ -4,6 +4,7 @@ services:
   core-api:
     environment:
       ANJOLAV_PRIVATE_FILES_ENABLED: ${ANJOLAV_PRIVATE_FILES_ENABLED:-false}
+      ANJOLAV_DEV_DB_ATTACHMENTS_ENABLED: ${ANJOLAV_DEV_DB_ATTACHMENTS_ENABLED:-false}
       ANJOLAV_PRIVATE_FILES_DIR: /var/lib/anjolav/private-files
       ANJOLAV_PRIVATE_FILES_MANIFEST: /var/lib/anjolav/private-catalog/manifest.json
     volumes:

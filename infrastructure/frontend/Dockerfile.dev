@@ -9,12 +9,20 @@ COPY postcss.config.js tailwind.config.ts components.json ./
 COPY src ./src
 COPY public ./public
 
+# Apenas opções públicas de compilação, desabilitadas por padrão; não são segredos.
+ARG VITE_DEV_ORDER_ATTACHMENTS=""
+ARG VITE_DEV_ATTACHMENTS_HTTPS_PROXY=""
+ARG VITE_DEV_DB_ATTACHMENTS=""
+
 # A build DEV usa somente a origem reservada para homologação. Não recebe
 # credenciais nem aponta para o site oficial ou para o banco de produção.
 RUN VITE_APP_ENV=development \
     VITE_DEV_AUTH_PROVIDER=core \
     VITE_CORE_API_DEV_ORIGIN=https://dev.anjolav.wfdigital.com.br \
     VITE_DEV_FRONTEND_ORIGIN=https://dev.anjolav.wfdigital.com.br \
+    VITE_DEV_ORDER_ATTACHMENTS="$VITE_DEV_ORDER_ATTACHMENTS" \
+    VITE_DEV_ATTACHMENTS_HTTPS_PROXY="$VITE_DEV_ATTACHMENTS_HTTPS_PROXY" \
+    VITE_DEV_DB_ATTACHMENTS="$VITE_DEV_DB_ATTACHMENTS" \
     npm run build:dev
 
 FROM scratch AS artifact

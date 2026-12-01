@@ -192,7 +192,7 @@ export const ClienteDadosBasicos = ({
 }: ClienteDadosBasicosProps) => {
   const location = useLocation();
   const { activeArea } = useWorkspace();
-  const { user, activeTenant } = useAuth();
+  const { user, activeTenant, provider } = useAuth();
   const formDraftKey = scopedDraftKey(user?.id, activeTenant?.id, `cliente:${activeArea}:${clienteId ?? "novo"}`);
   const isPdvClientWorkspace = location.pathname.startsWith("/pdv/");
   const {
@@ -564,7 +564,7 @@ export const ClienteDadosBasicos = ({
   }
 
   const canSearchCnpj =
-    tipoPessoa === "cnpj" && formData.cpf_cnpj.replace(/\D/g, "").length === 14;
+    provider !== "core" && tipoPessoa === "cnpj" && formData.cpf_cnpj.replace(/\D/g, "").length === 14;
 
   return (
     <form

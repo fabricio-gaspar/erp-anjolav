@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { hashPassword } from "../../../../services/core-api/src/crypto.mjs";
+
+const bcrypt = createRequire(new URL("../../../../services/core-api/package.json", import.meta.url))("bcryptjs");
 
 // Called only after the harness has created its own disposable database.
 // Fixture writes bypass triggers only inside this transaction: restored trigger
@@ -10,7 +13,7 @@ export async function seedCatalogFixture(client, { includeCatalog = true } = {})
   const login = `${marker}@example.test`;
   const limitedLogin = `${marker}-limited@example.test`;
   const password = `Fixture-${randomUUID()}-aA9!`;
-  const passwordHash = (await (await import("bcryptjs")).default.hash(password, 10)).replace(/^\$2b\$/, "$2a$");
+  const passwordHash = (await bcrypt.hash(password, 10)).replace(/^\$2b\$/, "$2a$");
   await client.query("begin");
   try {
     await client.query("set local session_replication_role = 'replica'");

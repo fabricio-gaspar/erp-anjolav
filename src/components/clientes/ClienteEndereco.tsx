@@ -91,8 +91,8 @@ function formatPostalCode(value: string) {
 
 export const ClienteEndereco = ({ clienteId, onNext, cnpjData }: ClienteEnderecoProps) => {
   const { enderecos, isLoading, isError, refetch, saveAddress, deleteAddress } = useEnderecosCliente(clienteId);
-  const { configuracao } = useConfiguracoesGerais();
-  const { user, activeTenant } = useAuth();
+  const { user, activeTenant, provider } = useAuth();
+  const { configuracao } = useConfiguracoesGerais(provider !== "core");
   const draftKey = scopedDraftKey(user?.id, activeTenant?.id, `cliente:endereco:${clienteId ?? "novo"}`);
   const restored = useRef(readScopedDraft<{ selectedAddressId: string | null; draft: ClientAddressDraft }>(draftKey));
   const loadedDraftKey = useRef(draftKey);
@@ -355,12 +355,12 @@ export const ClienteEndereco = ({ clienteId, onNext, cnpjData }: ClienteEndereco
                     <span className="flex flex-wrap items-center gap-2"><span className="font-semibold">{displayName}</span>{addressName && !nameMatchesType && <Badge variant="outline">{typeLabel}</Badge>}{address.principal && <Badge className="gap-1"><Star className="h-3 w-3" /> Padrão</Badge>}</span>
                     <span className="mt-1 block text-sm leading-5 text-muted-foreground">{formatClientAddress(address)}</span>
                   </button>
-                  <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => setAddressToDelete(address)} aria-label={`Excluir definitivamente ${displayName}: ${formatClientAddress(address)}`} title="Excluir endereço definitivamente"><Trash2 className="h-4 w-4" /></Button>
+                  {provider !== "core" && <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => setAddressToDelete(address)} aria-label={`Excluir definitivamente ${displayName}: ${formatClientAddress(address)}`} title="Excluir endereço definitivamente"><Trash2 className="h-4 w-4" /></Button>}
                 </div>
               );
             })}
             {archivedAddresses.length > 0 && (
-              <div className="space-y-2 border-t pt-3"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Endereços inativos</p>{archivedAddresses.map((address) => <div key={address.id} className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground"><span className="min-w-0 flex-1 truncate">{address.nome || CLIENT_ADDRESS_TYPE_LABELS[address.tipo]} · {formatClientAddress(address)}</span><Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => setAddressToDelete(address)} aria-label="Excluir definitivamente endereço inativo" title="Excluir definitivamente"><Trash2 className="h-4 w-4" /></Button></div>)}</div>
+              <div className="space-y-2 border-t pt-3"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Endereços inativos</p>{archivedAddresses.map((address) => <div key={address.id} className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground"><span className="min-w-0 flex-1 truncate">{address.nome || CLIENT_ADDRESS_TYPE_LABELS[address.tipo]} · {formatClientAddress(address)}</span>{provider !== "core" && <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" onClick={() => setAddressToDelete(address)} aria-label="Excluir definitivamente endereço inativo" title="Excluir definitivamente"><Trash2 className="h-4 w-4" /></Button>}</div>)}</div>
             )}
           </CardContent>
         </Card>
@@ -379,7 +379,7 @@ export const ClienteEndereco = ({ clienteId, onNext, cnpjData }: ClienteEndereco
               </div>
               <div className="flex items-start justify-between gap-4 rounded-xl border bg-muted/20 p-4"><div><Label htmlFor="client-address-primary" className="text-base">Usar como endereço principal</Label><p className="mt-1 text-sm text-muted-foreground">Pedidos usam este endereço por padrão; coleta ou entrega específica prevalece na rota correspondente.</p></div><Switch id="client-address-primary" checked={draft.primary} onCheckedChange={(checked) => setField("primary", checked)} aria-label="Usar como endereço principal" /></div>
               <div className="grid gap-4 md:grid-cols-[minmax(180px,0.35fr)_minmax(0,1fr)]">
-                <div className="space-y-2"><Label htmlFor="client-address-postal-code">CEP</Label><div className="flex gap-2"><Input id="client-address-postal-code" value={formatPostalCode(draft.postalCode)} onChange={(event) => setField("postalCode", event.target.value)} inputMode="numeric" autoComplete="postal-code" aria-invalid={Boolean(fieldErrors.postalCode)} aria-describedby={fieldErrors.postalCode ? "client-address-postal-code-error" : undefined} className="min-h-11 text-base md:text-sm" /><Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0" onClick={() => void handlePostalCodeSearch()} disabled={isSearchingPostalCode} aria-label="Buscar CEP">{isSearchingPostalCode ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}</Button></div>{fieldErrors.postalCode && <p id="client-address-postal-code-error" className="text-sm text-destructive">{fieldErrors.postalCode}</p>}</div>
+                <div className="space-y-2"><Label htmlFor="client-address-postal-code">CEP</Label><div className="flex gap-2"><Input id="client-address-postal-code" value={formatPostalCode(draft.postalCode)} onChange={(event) => setField("postalCode", event.target.value)} inputMode="numeric" autoComplete="postal-code" aria-invalid={Boolean(fieldErrors.postalCode)} aria-describedby={fieldErrors.postalCode ? "client-address-postal-code-error" : undefined} className="min-h-11 text-base md:text-sm" /><Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0" onClick={() => void handlePostalCodeSearch()} disabled={isSearchingPostalCode || provider === "core"} aria-label="Buscar CEP">{isSearchingPostalCode ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}</Button></div>{fieldErrors.postalCode && <p id="client-address-postal-code-error" className="text-sm text-destructive">{fieldErrors.postalCode}</p>}</div>
                 <div className="space-y-2"><Label htmlFor="client-address-street">Logradouro *</Label><Input id="client-address-street" value={draft.street} onChange={(event) => setField("street", event.target.value)} autoComplete="street-address" skipUppercase aria-invalid={Boolean(fieldErrors.street)} aria-describedby={fieldErrors.street ? "client-address-street-error" : undefined} className="min-h-11 text-base md:text-sm" />{fieldErrors.street && <p id="client-address-street-error" className="text-sm text-destructive">{fieldErrors.street}</p>}</div>
               </div>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -393,7 +393,7 @@ export const ClienteEndereco = ({ clienteId, onNext, cnpjData }: ClienteEndereco
             </CardContent>
           </Card>
 
-          <Card>
+          {provider !== "core" && <Card>
             <CardHeader><CardTitle className="flex items-center gap-2 text-base"><MapPin className="h-4 w-4 text-primary" /> Localização no mapa</CardTitle><CardDescription>O endereço textual é autoritativo. O mapa ajuda o planejamento, mas não bloqueia o cadastro quando indisponível.</CardDescription></CardHeader>
             <CardContent className="space-y-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><Button type="button" variant="outline" className="min-h-11 gap-2" onClick={() => void handleGeocode()} disabled={isGeocoding || !draft.street.trim() || !draft.city.trim() || !draft.state.trim()}>{isGeocoding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Navigation className="h-4 w-4" />}Localizar pelo endereço</Button>{distance !== null && <Badge variant="secondary">{distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`} da unidade</Badge>}</div>
@@ -402,7 +402,7 @@ export const ClienteEndereco = ({ clienteId, onNext, cnpjData }: ClienteEndereco
               {fieldErrors.coordinates && <p className="text-sm text-destructive" role="alert">{fieldErrors.coordinates}</p>}
               <AddressMap latitude={draft.latitude} longitude={draft.longitude} companyLatitude={companyLatitude} companyLongitude={companyLongitude} showCompanyMarker={hasCompanyCoordinates} onPositionChange={(latitude, longitude) => { setDraft((current) => current ? { ...current, latitude, longitude } : current); setApproximateLocation(false); setDirty(true); }} draggable height="320px" clientName={draft.name || "Cliente"} companyName="Unidade" distanceKm={distance} />
             </CardContent>
-          </Card>
+          </Card>}
         </div>
       </div>
 

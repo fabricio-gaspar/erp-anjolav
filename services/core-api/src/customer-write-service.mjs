@@ -83,7 +83,9 @@ export function createCustomerWriteService({ authService }) {
       [account.id, scope.tenantId, scope.area, tables]);
       // The current checkout has SECURITY DEFINER triggers. Until their owners,
       // dependencies and exact bodies are reviewed in the clone, refuse writes.
-      if (!TRIGGER_AUDIT_COMPLETE || s?.clone !== true || s.api !== true || s.restricted !== true || s.rls !== true || s.triggers_safe !== true) throw unavailable();
+      if (s?.clone !== true || s.api !== true || s.restricted !== true || s.rls !== true) throw unavailable();
+      // Direct SELECTs remain RLS-bound; writes still require the trigger audit.
+      if (!readOnly && (!TRIGGER_AUDIT_COMPLETE || s.triggers_safe !== true)) throw unavailable();
       if (s.actor !== true || s.tenant !== true || s.module !== true || s.area !== true) throw forbidden();
       return action(client);
     }, { readOnly });
@@ -155,13 +157,45 @@ export function createCustomerWriteService({ authService }) {
   async function review(input) {
     const scope = common(input,["identity"]), data = identity(input.identity,scope.area);
     return scoped(scope,["public.clientes"],async client => {
-      const { rows: [meta] } = await client.query(`select coalesce((select not prosecdef from pg_proc where oid=to_regprocedure('public.consultar_clientes_similares(uuid,text,text,text,text,text,text)')),false) as invoker`);
-      if (meta?.invoker !== true) throw unavailable();
-      const result = await client.query(`select public.consultar_clientes_similares($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::text,$7::text) as items`,
-        [data.id,data.classification,data.document,data.email,data.phone,data.secondaryPhone,data.legalName]);
-      const items = result.rows[0]?.items;
-      if (!Array.isArray(items) || items.length>50) throw unavailable();
-      return { items };
+      // Pure RLS-bound SELECT. No quarantined legacy function is called.
+      // Final cross-area uniqueness still belongs to audited database constraints/triggers.
+      const result = await client.query(`with raw as (
+        select regexp_replace(coalesce($3::text,''),'[^0-9]','','g') as doc,
+          lower(btrim(coalesce($4::text,''))) as email,
+          regexp_replace(coalesce($5::text,''),'[^0-9]','','g') as phone1,
+          regexp_replace(coalesce($6::text,''),'[^0-9]','','g') as phone2,
+          regexp_replace(translate(lower(btrim(coalesce($7::text,''))),'áàâãäéèêëíìîïóòôõöúùûüç','aaaaaeeeeiiiiooooouuuuc'),'[[:space:]]+',' ','g') as name
+      ), input as (select doc,email,name,
+        case when length(phone1) in (12,13) and left(phone1,2)='55' then substring(phone1 from 3) else phone1 end as phone1,
+        case when length(phone2) in (12,13) and left(phone2,2)='55' then substring(phone2 from 3) else phone2 end as phone2 from raw)
+      select c.id,c.razao_social as name,c.classificacao as classification,c.ativo as active,
+        case when c.cpf_cnpj is not null then '***'||right(regexp_replace(c.cpf_cnpj,'[^0-9]','','g'),4) end as "maskedDocument",
+        case when c.telefone is not null then '***'||right(regexp_replace(c.telefone,'[^0-9]','','g'),4) end as "maskedPhone",
+        case when c.email is not null then left(c.email,1)||'***'||substring(c.email from position('@' in c.email)) end as "maskedEmail",
+        (i.doc<>'' and keys.doc=i.doc) as "documentConflict",
+        array_remove(array[case when i.doc<>'' and keys.doc=i.doc then 'document' end,
+          case when i.email<>'' and keys.email=i.email then 'email' end,
+          case when (i.phone1<>'' and i.phone1 in (keys.phone1,keys.phone2)) or (i.phone2<>'' and i.phone2 in (keys.phone1,keys.phone2)) then 'phone' end,
+          case when length(i.name)>=5 and keys.name=i.name then 'name' end],null)::text[] as matches
+      from public.clientes c cross join input i
+      cross join lateral (select regexp_replace(coalesce(c.cpf_cnpj,''),'[^0-9]','','g') as doc,
+        lower(btrim(coalesce(c.email,''))) as email,
+        regexp_replace(translate(lower(btrim(coalesce(c.razao_social,''))),'áàâãäéèêëíìîïóòôõöúùûüç','aaaaaeeeeiiiiooooouuuuc'),'[[:space:]]+',' ','g') as name,
+        regexp_replace(coalesce(c.telefone,''),'[^0-9]','','g') as p1,
+        regexp_replace(coalesce(c.telefone2,''),'[^0-9]','','g') as p2) base
+      cross join lateral (select base.doc,base.email,base.name,
+        case when length(base.p1) in (12,13) and left(base.p1,2)='55' then substring(base.p1 from 3) else base.p1 end as phone1,
+        case when length(base.p2) in (12,13) and left(base.p2,2)='55' then substring(base.p2 from 3) else base.p2 end as phone2) keys
+      where c.tenant_id=$1::uuid and c.tenant_id=private.current_tenant_id() and private.can_access_area(c.classificacao)
+        and private.has_any_module_access(array['clientes']::text[]) and ($2::uuid is null or c.id<>$2::uuid)
+        and (($8='industrial' and c.classificacao='industrial') or ($8='residencial' and c.classificacao in ('domestico','residencial')))
+        and ((i.doc<>'' and keys.doc=i.doc) or (i.email<>'' and keys.email=i.email)
+          or (i.phone1<>'' and i.phone1 in (keys.phone1,keys.phone2)) or (i.phone2<>'' and i.phone2 in (keys.phone1,keys.phone2))
+          or (length(i.name)>=5 and keys.name=i.name))
+      order by c.razao_social,c.id limit 51`,
+      [scope.tenantId,data.id,data.document,data.email,data.phone,data.secondaryPhone,data.legalName,scope.area]);
+      if (result.rows.length>50) throw new ApiError(409,"customer_review_limit","Refine os dados para revisar duplicidades.");
+      return { items: result.rows };
     },true);
   }
   return Object.freeze({ saveCustomer, saveAddress, getCustomer, getAddresses, review });

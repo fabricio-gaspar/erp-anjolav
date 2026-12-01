@@ -2,7 +2,7 @@
 
 Patch local, não implantado, não testado e sem alteração de banco. `ANJOLAV_DEV_DB_ATTACHMENTS_ENABLED` e `VITE_DEV_DB_ATTACHMENTS` ficam desligadas por padrão. O backend rejeita a opção fora de `development` e exige o serviço privado de arquivos. MAIN não é alterado.
 
-O painel de anexos fica no ROL selecionado do PDV DEV independente e reutiliza `OrderAttachmentList`. Anexos antigos continuam na leitura do catálogo privado; os novos são registros PostgreSQL, sem escrita no Supabase, no manifesto ou no armazenamento legado. A listagem combina ambos e falha se qualquer fonte falhar. A rota alternativa `/dev/anexos` permanece de leitura; o envio fica no painel do ROL.
+O painel de anexos fica no ROL selecionado do PDV DEV independente e reutiliza `OrderAttachmentList`. Na produção DEV independente, o ROL selecionado em “Itens e posição” também apresenta o painel próprio, somente leitura. Anexos antigos continuam na leitura do catálogo privado; os novos são registros PostgreSQL, sem escrita no Supabase, no manifesto ou no armazenamento legado. A listagem combina ambos e falha se qualquer fonte falhar. A rota alternativa `/dev/anexos` permanece de leitura; o envio fica no painel do ROL.
 
 ## Repetição incerta
 
@@ -21,3 +21,11 @@ O banco grava bytes, metadados e SHA-256 na mesma transação. Downloads confere
 O SQL candidato `scripts/postgres/acl-lab/08-anexos-postgres-dev.sql` cria as três tabelas e grants restritos. Os marcadores e nome do banco não provam isolamento. Examine e valide primeiro em clone sintético; o arquivo não foi aplicado. A configuração atual ainda requer store e manifesto legado válidos, mesmo que o pedido não tenha arquivos antigos. O snippet Caddy inclui os endpoints candidatos de anexos, mas não habilita todo o PDV; o roteamento de PDV é uma pendência independente.
 
 Antes de habilitar, validar em laboratório descartável autorização por empresa/área/pedido, ACLs e owners, origem/socket, reserva em trânsito, duas abas, duas sessões, respostas perdidas nas três etapas, limitação concorrente, integridade e recuperação. O ensaio agregado anteriormente preparado cobre somente a leitura anterior, não esta gravação. Binários no banco aumentam o custo de backup, WAL e restauração; verifique capacidade e restauração da tabela e do diário. Não há exclusão, alteração ou migração dos anexos anteriores; o download é somente como anexo. O hash armazenado na própria base não protege contra um administrador que modifique bytes e hash em conjunto.
+
+## Integração local e configuração
+
+O `compose.files-dev.yaml` repassa `ANJOLAV_DEV_DB_ATTACHMENTS_ENABLED` à API, com padrão `false`. O servidor Vite local aceita opt-in de anexos com API HTTP de loopback; builds ou acessos não locais continuam exigindo origem HTTPS DEV exata e o opt-in do proxy. `Dockerfile.dev` oferece argumentos públicos de build para as três flags de anexos, vazios por padrão. Nenhum argumento contém segredo ou habilita servidor, banco ou publicação.
+
+A rota DEV independente `/dev/anexos` também é somente leitura. O frontend de produção usa a ordem selecionada e o tenant da sessão; a API continua verificando sessão, tenant, área, módulo, RLS e integridade. A tela legada completa de detalhes de ordem continua bloqueada na ponte enquanto seus demais contratos não forem migrados. O snippet HTTPS roteia os endpoints de anexos, mas não roteia os endpoints de PDV ou produção; portanto essas telas não ficam disponíveis de ponta a ponta por esse snippet sozinho. O build de frontend padrão mantém os módulos e anexos desligados.
+
+O processo da API com arquivos privados em modo TCP faz bind em loopback dentro do seu namespace: um mapeamento Docker de porta por si só não fornece acesso ao listener. Para laboratório local, usar processo local direto com os controles existentes, ou o desenho de socket e proxy; não ampliar o bind nem confiar em cabeçalhos de proxy como solução.

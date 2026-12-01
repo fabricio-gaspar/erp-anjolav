@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { PdvLayout } from "@/components/layout/PdvLayout";
@@ -63,9 +63,16 @@ import { usePdvModuleDialog } from "@/components/layout/PdvModuleDialog";
 import { downloadCsv } from "@/lib/csvExport";
 import "@/styles/pdv-client-registration.css";
 
+const CoreClientesERP = lazy(() => import("@/components/clientes/CoreClientesERP"));
 const EMPTY_CLIENTES: Cliente[] = [];
 
 const Clientes = () => {
+  const { provider, activeTenant, cacheScope } = useAuth();
+  const { activeArea } = useWorkspace();
+  return provider === "core" ? <Suspense fallback={<main role="status">Carregando clientes…</main>}><CoreClientesERP key={`${cacheScope}:${activeTenant?.id}:${activeArea}`} /></Suspense> : <ClientesLegacy />;
+};
+
+const ClientesLegacy = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const inPdvModuleDialog = usePdvModuleDialog();

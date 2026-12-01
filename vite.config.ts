@@ -87,11 +87,14 @@ export default defineConfig(({ mode, command, isPreview }) => {
       throw new Error("Configure uma origem DEV válida e, fora de localhost, a mesma origem HTTPS para frontend e API.");
     }
     if ((localActivation || localRecovery || legacyCoreBridge) && (!local || api.protocol !== "http:")) throw new Error("Ativação e recuperação manuais exigem API HTTP local.");
-    if (env.VITE_DEV_ORDER_ATTACHMENTS === "core" &&
-        (env.VITE_DEV_ATTACHMENTS_HTTPS_PROXY !== "caddy-uds" ||
-         env.VITE_CORE_API_DEV_ORIGIN !== "https://dev.anjolav.wfdigital.com.br" ||
-         env.VITE_DEV_FRONTEND_ORIGIN !== "https://dev.anjolav.wfdigital.com.br")) {
-      throw new Error("Anexos neste build exigem proxy HTTPS DEV explícito e mesma origem autorizada.");
+    // Direct HTTP loopback is permitted only for the local Vite server. Builds
+    // and non-loopback use require the explicitly opted-in HTTPS DEV proxy.
+    const localFiles = command === "serve" && !isPreview && local && api.protocol === "http:";
+    const proxyFiles = env.VITE_DEV_ATTACHMENTS_HTTPS_PROXY === "caddy-uds" &&
+      env.VITE_CORE_API_DEV_ORIGIN === "https://dev.anjolav.wfdigital.com.br" &&
+      env.VITE_DEV_FRONTEND_ORIGIN === "https://dev.anjolav.wfdigital.com.br";
+    if (env.VITE_DEV_ORDER_ATTACHMENTS === "core" && !localFiles && !proxyFiles) {
+      throw new Error("Anexos exigem Vite local com API HTTP loopback ou proxy HTTPS DEV explícito.");
     }
   }
   const target = resolveSupabase(mode);
