@@ -226,32 +226,68 @@ BEGIN
  END LOOP;
 END $body_guard$;
 DO $creation_patch$
-DECLARE f record; definition text; reverted text; old_fragment text; new_fragment text;
+DECLARE f record; definition text; original text; desired text;
+ old_fragment text; new_fragment text; sale_call text; guarded_sale_call text;
+ billed_anchor text; blocked_billed_anchor text;
 BEGIN
+ sale_call := 'v_result := public.criar_venda_pdv_com_taxa(_cliente_id,_caixa_id,_data_previsao_entrega,_urgente,_percentual_urgencia,_valor_desconto,v_delivery_fee,_motorista_id,_veiculo_id,_itens,_pagamento,_criado_por,_idempotency_key);';
+ guarded_sale_call := sale_call || $guard$
+  -- anjolav_rol_replay_guard_v1: the legacy fingerprint omits outer fields.
+  IF jsonb_typeof(v_result) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(v_result->'idempotent') IS DISTINCT FROM 'boolean' THEN
+    RAISE EXCEPTION 'Resultado do atendimento inválido' USING ERRCODE='P4A02';
+  END IF;
+  IF (v_result->>'idempotent')::boolean THEN
+    RAISE EXCEPTION 'Chave já utilizada; consulte o ROL antes de repetir' USING ERRCODE='P4A01';
+  END IF;$guard$;
+ billed_anchor := $billed_anchor$v_condicao := coalesce(v_config->>'condicao_pagamento','retirada');$billed_anchor$;
+ blocked_billed_anchor := billed_anchor || $billed_guard$
+  -- anjolav_pdv_billed_guard_v1: quarantined until linked-item trigger is reconciled.
+  IF v_condicao='faturado' THEN
+    RAISE EXCEPTION 'Atendimento faturado indisponível no PDV DEV' USING ERRCODE='P4A03';
+  END IF;$billed_guard$;
  FOR f IN SELECT * FROM (VALUES
   ('public.criar_pedido_atendimento_v2(uuid,uuid,date,boolean,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text,date,text,text,text,jsonb,numeric,boolean)',
-   '16015f7da69bace3ad8ee2625ce4b9ae','v_client'),
+   '16015f7da69bace3ad8ee2625ce4b9ae','v_client',true),
   ('public.criar_venda_pdv_com_taxa(uuid,uuid,date,boolean,numeric,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text)',
-   '2d01ded68a5cc4e0d38290323ac4c495','v_cliente')
- ) v(sig,digest,client_var) LOOP
+   '2d01ded68a5cc4e0d38290323ac4c495','v_cliente',false)
+ ) v(sig,digest,client_var,is_outer) LOOP
   definition:=pg_get_functiondef(to_regprocedure(f.sig));
   old_fragment:=format('SELECT * INTO %s FROM public.clientes WHERE id = _cliente_id FOR SHARE;',f.client_var);
   new_fragment:='IF auth.uid() IS NULL OR _criado_por IS DISTINCT FROM auth.uid() OR private.current_tenant_id() IS NULL THEN '
    ||'RAISE EXCEPTION ''Acesso ao atendimento negado'' USING ERRCODE=''42501''; END IF; '
    ||format('SELECT * INTO %s FROM public.clientes WHERE id = _cliente_id AND tenant_id = private.current_tenant_id() FOR SHARE;',f.client_var);
-  IF md5(definition)=f.digest THEN
-   IF position(old_fragment IN definition)=0 OR position(old_fragment IN replace(definition,old_fragment,''))<>0 THEN
-    RAISE EXCEPTION 'Âncora de criação divergente: %',f.sig; END IF;
-   EXECUTE replace(definition,old_fragment,new_fragment);
-  ELSE
-   IF position(new_fragment IN definition)=0 OR position(new_fragment IN replace(definition,new_fragment,''))<>0 THEN
-    RAISE EXCEPTION 'Definição de criação desconhecida: %',f.sig; END IF;
-   reverted:=replace(definition,new_fragment,old_fragment);
-   IF md5(reverted)<>f.digest THEN RAISE EXCEPTION 'Corpo alterado fora do patch: %',f.sig; END IF;
+  original:=definition;
+  IF NOT f.is_outer AND position(blocked_billed_anchor IN original)>0 THEN
+   IF position(blocked_billed_anchor IN replace(original,blocked_billed_anchor,''))<>0 THEN
+    RAISE EXCEPTION 'Guard de faturado duplicado: %',f.sig; END IF;
+   original:=replace(original,blocked_billed_anchor,billed_anchor);
   END IF;
-  definition:=pg_get_functiondef(to_regprocedure(f.sig));
-  IF position(new_fragment IN definition)=0 OR position(new_fragment IN replace(definition,new_fragment,''))<>0
-   OR md5(replace(definition,new_fragment,old_fragment))<>f.digest THEN
+  IF f.is_outer AND position(guarded_sale_call IN original)>0 THEN
+   IF position(guarded_sale_call IN replace(original,guarded_sale_call,''))<>0 THEN
+    RAISE EXCEPTION 'Guard de replay duplicado: %',f.sig; END IF;
+   original:=replace(original,guarded_sale_call,sale_call);
+  END IF;
+  IF position(new_fragment IN original)>0 THEN
+   IF position(new_fragment IN replace(original,new_fragment,''))<>0 THEN
+    RAISE EXCEPTION 'Guard de ator duplicado: %',f.sig; END IF;
+   original:=replace(original,new_fragment,old_fragment);
+  END IF;
+  IF md5(original)<>f.digest THEN RAISE EXCEPTION 'Corpo de criação divergente: %',f.sig; END IF;
+  IF position(old_fragment IN original)=0 OR position(old_fragment IN replace(original,old_fragment,''))<>0 THEN
+   RAISE EXCEPTION 'Âncora de ator divergente: %',f.sig; END IF;
+  desired:=replace(original,old_fragment,new_fragment);
+  IF f.is_outer THEN
+   IF position(sale_call IN desired)=0 OR position(sale_call IN replace(desired,sale_call,''))<>0 THEN
+    RAISE EXCEPTION 'Âncora de replay divergente: %',f.sig; END IF;
+   desired:=replace(desired,sale_call,guarded_sale_call);
+  ELSE
+   IF position(billed_anchor IN desired)=0 OR position(billed_anchor IN replace(desired,billed_anchor,''))<>0 THEN
+    RAISE EXCEPTION 'Âncora de faturado divergente: %',f.sig; END IF;
+   desired:=replace(desired,billed_anchor,blocked_billed_anchor);
+  END IF;
+  IF definition IS DISTINCT FROM desired THEN EXECUTE desired; END IF;
+  IF pg_get_functiondef(to_regprocedure(f.sig)) IS DISTINCT FROM desired THEN
    RAISE EXCEPTION 'Pós-check da criação divergente: %',f.sig; END IF;
  END LOOP;
 END $creation_patch$;
@@ -297,6 +333,21 @@ SELECT schemaname,tablename,policyname,permissive,roles,cmd,qual,with_check FROM
  'caixas','pdv_pagamentos','caixa_movimentacoes','lancamentos','itens_lancamento','configuracoes_pagamento_cliente',
  'pdv_capacidades_diarias','pdv_capacidade_configuracoes','pdv_regras_comerciais','configuracoes_gerais','precos_especiais',
  'audit_events','fidelidade_configuracoes','fidelidade_lancamentos') ORDER BY 1,2,3;
+-- Evidência fornecida para itens_lancamento: expor eventos, condição, função e owner;
+-- a consulta não pressupõe que o nome do trigger seja igual ao nome da função.
+WITH esperado(item,nome_trigger,assinatura) AS (VALUES
+ ('guard_linked_pdv_items',NULL::text,'private.guard_linked_pdv_items()'),
+ ('auditar_registro_selecionado','auditar_registro_selecionado',NULL),
+ ('enforce_row_tenant','enforce_row_tenant',NULL))
+SELECT e.item,t.oid IS NOT NULL AS presente,t.tgname,t.tgenabled,
+ (t.tgtype & 4)<>0 AS insert_event,(t.tgtype & 8)<>0 AS delete_event,(t.tgtype & 16)<>0 AS update_event,
+ pg_get_triggerdef(t.oid) AS definicao,pg_get_expr(t.tgqual,t.tgrelid) AS condicao_when,
+ p.oid::regprocedure AS funcao,pg_get_userbyid(p.proowner) AS owner,p.prosecdef,
+ md5(pg_get_functiondef(p.oid)) AS hash,p.proacl
+ FROM esperado e LEFT JOIN pg_trigger t ON t.tgrelid=to_regclass('public.itens_lancamento') AND NOT t.tgisinternal
+  AND ((e.assinatura IS NOT NULL AND t.tgfoid=to_regprocedure(e.assinatura))
+    OR (e.assinatura IS NULL AND t.tgname=e.nome_trigger))
+ LEFT JOIN pg_proc p ON p.oid=t.tgfoid ORDER BY e.item,t.tgname;
 SELECT c.relname,t.tgname,t.tgenabled,pg_get_triggerdef(t.oid) AS trigger_def,
  p.oid::regprocedure AS funcao,pg_get_userbyid(p.proowner) AS owner,p.prosecdef,p.proacl,
  md5(pg_get_functiondef(p.oid)) AS hash,pg_get_functiondef(p.oid) AS corpo
@@ -311,6 +362,22 @@ SELECT p.oid::regprocedure AS funcao,pg_get_userbyid(p.proowner) AS owner,p.pros
  to_regprocedure('public.criar_venda_pdv_com_taxa(uuid,uuid,date,boolean,numeric,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text)'),
  to_regprocedure('private.pdv_actor_allowed(uuid,uuid,text,text[])'),to_regprocedure('private.recalcular_pagamento_os(uuid)'),
  to_regprocedure('private.can_access_order(uuid)')) ORDER BY 1;
+-- Dependências registradas: não incluem necessariamente chamadas escritas no corpo PL/pgSQL.
+WITH funcs AS (
+ SELECT p.oid FROM pg_proc p WHERE p.oid IN
+  (to_regprocedure('public.dar_baixa_rol_pdv(uuid)'),
+   to_regprocedure('public.criar_pedido_atendimento_v2(uuid,uuid,date,boolean,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text,date,text,text,text,jsonb,numeric,boolean)'),
+   to_regprocedure('public.criar_venda_pdv_com_taxa(uuid,uuid,date,boolean,numeric,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text)'),
+   to_regprocedure('private.pdv_actor_allowed(uuid,uuid,text,text[])'),to_regprocedure('private.recalcular_pagamento_os(uuid)'),
+   to_regprocedure('private.can_access_order(uuid)'))
+ UNION SELECT t.tgfoid FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='public' AND NOT t.tgisinternal AND c.relname IN ('ordens_servico','itens_ordem_servico','caixas',
+   'pdv_pagamentos','caixa_movimentacoes','lancamentos','itens_lancamento','audit_events','fidelidade_lancamentos')
+)
+SELECT f.oid::regprocedure AS funcao,d.deptype,
+ pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid) AS referencia
+ FROM funcs f JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=f.oid
+ ORDER BY 1,2,3;
 SELECT n.nspname,c.relname,a.attname,a.attacl,r.rolname,
  has_column_privilege(r.oid,c.oid,a.attnum,'SELECT') AS pode_ler,
  has_column_privilege(r.oid,c.oid,a.attnum,'INSERT') AS pode_inserir,
@@ -322,3 +389,30 @@ SELECT n.nspname,c.relname,a.attname,a.attacl,r.rolname,
 ROLLBACK;
 '''
 (out/'02-inventario-transitivo.sql').write_text(inventory)
+# Reversal restores only the three function bodies while they are quarantined.
+# It does not revoke grants which may have predated the preparatory migration.
+body_guard=patch[:patch.index('DO $creation_patch$')]
+creation_forward=patch[patch.index('DO $creation_patch$'):patch.index('END $creation_patch$;')+len('END $creation_patch$;')]
+forward_tail='''  IF definition IS DISTINCT FROM desired THEN EXECUTE desired; END IF;
+  IF pg_get_functiondef(to_regprocedure(f.sig)) IS DISTINCT FROM desired THEN
+   RAISE EXCEPTION 'Pós-check da criação divergente: %',f.sig; END IF;'''
+reverse_tail='''  IF definition IS DISTINCT FROM original THEN EXECUTE original; END IF;
+  IF pg_get_functiondef(to_regprocedure(f.sig)) IS DISTINCT FROM original THEN
+   RAISE EXCEPTION 'Pós-check da reversão da criação divergente: %',f.sig; END IF;'''
+if creation_forward.count(forward_tail)!=1:
+ raise SystemExit('Bloco de reversão de criação incompatível')
+creation_reverse=creation_forward.replace(forward_tail,reverse_tail)
+close_reverse=f'''DO $close_reverse$
+DECLARE definition text;
+BEGIN
+ definition:=pg_get_functiondef(to_regprocedure('public.dar_baixa_rol_pdv(uuid)'));
+ IF md5(definition)='{hash_new}' THEN
+  EXECUTE $close_original$
+{old}$close_original$;
+ ELSIF md5(definition)<>'832104681a90c872b6f1a3e68c334c14' THEN
+  RAISE EXCEPTION 'Definição de baixa desconhecida';
+ END IF;
+END $close_reverse$;
+'''
+post_original=patch[patch.index('DO $postflight$'):].replace('{hash_new}','832104681a90c872b6f1a3e68c334c14')
+(out/'03-reverter-corpos-rol-dev.sql').write_text(header+body_guard+creation_reverse+'\n'+close_reverse+post_original)

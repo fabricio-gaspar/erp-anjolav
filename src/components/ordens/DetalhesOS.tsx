@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { ArrowLeft, Loader2, Package, PackageCheck, Clock, Calendar, Truck, FileText, Printer, Tag, Send } from "lucide-react";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -26,10 +26,13 @@ import { toast } from "@/hooks/use-toast";
 import { OrderStateOverview } from "@/components/ordens/OrderStateOverview";
 import { QualityDeliveryPanel } from "@/components/ordens/QualityDeliveryPanel";
 import { OrderRecordsPanel } from "@/components/ordens/OrderRecordsPanel";
+import { coreDevRequested } from "@/dev/coreDevMode";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { getAllowedOrderOrigins } from "@/lib/workspaceScope";
 import { useMensagensLog } from "@/hooks/useMensagensLog";
+
+const CoreOrderRecordsReadOnly = lazy(() => import("@/dev/CoreOrderRecordsReadOnly").then(module => ({ default: module.CoreOrderRecordsReadOnly })));
 
 interface DetalhesOSProps {
   ordemServicoId: string;
@@ -432,7 +435,9 @@ export function DetalhesOS({ ordemServicoId, onBack }: DetalhesOSProps) {
         </Card>
       </div>
 
-      <OrderRecordsPanel orderId={ordemServicoId} orderStatus={ordem.status} />
+      {coreDevRequested()
+        ? <Suspense fallback={<p>Carregando anexos…</p>}><CoreOrderRecordsReadOnly orderId={ordemServicoId} /></Suspense>
+        : <OrderRecordsPanel orderId={ordemServicoId} orderStatus={ordem.status} />}
 
       <Card>
         <CardHeader><CardTitle className="text-base">Notificações do ROL</CardTitle></CardHeader>

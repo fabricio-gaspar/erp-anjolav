@@ -94,10 +94,13 @@ export function createCustomerWriteService({ authService }) {
       const values = [scope.tenantId,data.personType,data.classification,data.document,data.legalName,data.tradeName,data.email,data.phone,data.secondaryPhone,data.contact,data.stateRegistration,data.municipalRegistration,data.taxRegime,data.notes];
       let result;
       if (!data.id) result = await client.query(`insert into public.clientes(tenant_id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes)
-        values($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes,tabela_preco_tipo,ativo,created_at,updated_at`,values);
+        select $1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
+        where $1::uuid=private.current_tenant_id() and private.has_any_module_access(array['clientes']::text[])
+          and private.can_access_area($3::text) returning id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes,tabela_preco_tipo,ativo,created_at,updated_at`,values);
       else result = await client.query(`update public.clientes set tipo_pessoa=$2,cpf_cnpj=$4,razao_social=$5,nome_fantasia=$6,email=$7,telefone=$8,telefone2=$9,contato=$10,inscricao_estadual=$11,inscricao_municipal=$12,regime_tributario=$13,observacoes=$14,updated_at=now()
         where tenant_id=$1::uuid and id=$15::uuid and tenant_id=private.current_tenant_id() and ativo
-          and (($3='industrial' and classificacao='industrial') or ($3='domestico' and classificacao in ('domestico','residencial'))) and private.can_access_area(classificacao) returning id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes,tabela_preco_tipo,ativo,created_at,updated_at`,[...values,data.id]);
+          and (($3='industrial' and classificacao='industrial') or ($3='domestico' and classificacao in ('domestico','residencial'))) and private.can_access_area(classificacao)
+          and private.has_any_module_access(array['clientes']::text[]) returning id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes,tabela_preco_tipo,ativo,created_at,updated_at`,[...values,data.id]);
       if (result.rows.length !== 1) throw missing();
       return { customer: result.rows[0] };
     });
@@ -110,13 +113,20 @@ export function createCustomerWriteService({ authService }) {
         and (($3='industrial' and classificacao='industrial') or ($3='residencial' and classificacao in ('domestico','residencial'))) for update`,[customerId,scope.tenantId,scope.area]);
       if (parent.rows.length !== 1) throw missing();
       if (data.primary) await client.query(`update public.enderecos_clientes set principal=false,updated_at=now()
-        where cliente_id=$1::uuid and tenant_id=$2::uuid and principal and ($3::uuid is null or id<>$3::uuid)`,[customerId,scope.tenantId,data.id]);
+        where cliente_id=$1::uuid and tenant_id=$2::uuid and tenant_id=private.current_tenant_id()
+          and private.has_any_module_access(array['clientes']::text[]) and principal and ($3::uuid is null or id<>$3::uuid)`,[customerId,scope.tenantId,data.id]);
       const args = [scope.tenantId,customerId,data.type,data.name,data.postalCode,data.street,data.number,data.complement,data.neighborhood,data.city,data.state,data.country,data.latitude,data.longitude,data.primary,data.instructions];
       let result;
       if (!data.id) result = await client.query(`insert into public.enderecos_clientes(tenant_id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,principal,instrucoes)
-        values($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at`,args);
+        select $1::uuid,c.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16 from public.clientes c
+        where c.id=$2::uuid and c.tenant_id=$1::uuid and c.tenant_id=private.current_tenant_id() and c.ativo
+          and private.can_access_area(c.classificacao) and private.has_any_module_access(array['clientes']::text[])
+          and (($17='industrial' and c.classificacao='industrial') or ($17='residencial' and c.classificacao in ('domestico','residencial'))) returning id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at`,[...args,scope.area]);
       else result = await client.query(`update public.enderecos_clientes set tipo=$3,nome=$4,cep=$5,logradouro=$6,numero=$7,complemento=$8,bairro=$9,cidade=$10,uf=$11,pais=$12,latitude=$13,longitude=$14,principal=$15,instrucoes=$16,updated_at=now()
-        where tenant_id=$1::uuid and cliente_id=$2::uuid and id=$17::uuid and ativo returning id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at`,[...args,data.id]);
+        where tenant_id=$1::uuid and cliente_id=$2::uuid and id=$17::uuid and ativo
+          and tenant_id=private.current_tenant_id() and private.has_any_module_access(array['clientes']::text[])
+          and exists (select 1 from public.clientes c where c.id=$2::uuid and c.tenant_id=$1::uuid and c.ativo
+            and private.can_access_area(c.classificacao) and (($18='industrial' and c.classificacao='industrial') or ($18='residencial' and c.classificacao in ('domestico','residencial')))) returning id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at`,[...args,data.id,scope.area]);
       if (result.rows.length !== 1) throw missing();
       return { address: result.rows[0] };
     });

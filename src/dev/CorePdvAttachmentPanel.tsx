@@ -10,8 +10,9 @@ import { useCoreAuth } from "./CoreAuthProvider";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // DEV-only: no token, filename or file content is stored in localStorage.
-export function CorePdvAttachmentPanel({ tenantId, orderId }: { tenantId: string; orderId: string }) {
+export function CorePdvAttachmentPanel({ tenantId, orderId, readOnly = false }: { tenantId: string; orderId: string; readOnly?: boolean }) {
   const auth = useCoreAuth();
+  const canWrite = !readOnly && coreDbAttachmentsEnabled();
   const profile = auth.state.context?.profile.id;
   const storageKey = typeof profile === "string" && UUID.test(profile) && UUID.test(tenantId) && UUID.test(orderId)
     ? `anjolav:dev:attachment:${profile}:${tenantId}:${orderId}` : null;
@@ -76,7 +77,7 @@ export function CorePdvAttachmentPanel({ tenantId, orderId }: { tenantId: string
     return () => controller.abort();
   }, [orderId,tenantId,auth.state.cacheScope,revision]);
   useEffect(() => {
-    if (!coreDbAttachmentsEnabled()) return;
+    if (!canWrite) return;
     const controller=new AbortController(); setReady(false);
     void exclusive(() => syncPending(controller.signal)).catch(caught => {
       if (!controller.signal.aborted) { setReady(false); setMessage(caught instanceof Error ? caught.message : "Recuperação indisponível."); }
@@ -88,7 +89,7 @@ export function CorePdvAttachmentPanel({ tenantId, orderId }: { tenantId: string
     };
     window.addEventListener("storage",onStorage);
     return () => { controller.abort(); window.removeEventListener("storage",onStorage); };
-  }, [orderId,tenantId,auth.state.cacheScope,storageKey]);
+  }, [orderId,tenantId,auth.state.cacheScope,storageKey,canWrite]);
   useEffect(() => () => {
     active.current?.abort();
     for (const url of urls.current) URL.revokeObjectURL(url);
@@ -129,7 +130,7 @@ export function CorePdvAttachmentPanel({ tenantId, orderId }: { tenantId: string
   }
   async function upload(event: FormEvent) {
     event.preventDefault();
-    if (!file || active.current || !coreDbAttachmentsEnabled() || !ready || pending) return;
+    if (!file || active.current || !canWrite || !ready || pending) return;
     const controller=new AbortController(); active.current=controller; setUploading(true); setMessage(null);
     try {
       validateOrderAttachmentFile(file);
@@ -160,8 +161,8 @@ export function CorePdvAttachmentPanel({ tenantId, orderId }: { tenantId: string
   return <section className="space-y-3 rounded border p-3" aria-label="Anexos do pedido">
     <h4 className="font-bold">Anexos</h4>
     <OrderAttachmentList items={items} loading={loading} error={error} onRetry={reload} openingAttachmentId={opening}
-      onOpen={item => { const selected=items?.find(row => row === item); if (selected) void open(selected); }} readOnly={!coreDbAttachmentsEnabled()} />
-    {coreDbAttachmentsEnabled() && <>
+      onOpen={item => { const selected=items?.find(row => row === item); if (selected) void open(selected); }} readOnly={!canWrite} />
+    {canWrite && <>
       {(!ready || pending) && <div role="alert" className="space-y-2 rounded border p-2 text-sm"><p>Verifique o envio pendente antes de alterar os dados ou iniciar outro.</p>
         <Button type="button" variant="outline" disabled={uploading || Boolean(opening)} onClick={() => void resolvePending()}>Verificar envio anterior</Button></div>}
       <form onSubmit={event => void upload(event)} className="grid gap-2">
