@@ -1,0 +1,69 @@
+import type { createCoreAuthClient } from "./coreAuthClient";
+import type { CustomerSearchArea } from "./coreCustomerClient";
+import type { PdvSaleRequest } from "./pdvSale";
+import type { PdvManualPayment } from "./pdvPayment";
+
+type Scope = { tenantId: string; area: CustomerSearchArea };
+export type PdvOrder = { id: string; numero: string; created_at: string; status: string; valor_total: string; valor_pago: string; status_pagamento: string; cliente: { razao_social: string; nome_fantasia: string | null } };
+export type PdvItem = { id: string; quantidade: string; posicao_prateleira: string | null; produto: { nome: string; codigo: string | null } | null };
+export type CatalogItem = { id: string; nome: string; codigo: string | null; unidade: string | null };
+type Cursor = { createdAt: string; id: string };
+export class CorePdvError extends Error {
+  constructor(message: string, readonly status: number | null, readonly uncertain: boolean) { super(message); }
+}
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeof createCoreAuthClient>, "getAccessToken">) {
+  async function post(path: string, input: object, mutation = false): Promise<Record<string, unknown>> {
+    const token = auth.getAccessToken();
+    if (!token) throw new CorePdvError("Entre novamente para continuar.", 401, false);
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}${path}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(input) });
+    } catch { throw new CorePdvError("Falha de conexão com a API.", null, mutation); }
+    let payload: unknown;
+    try { payload = await response.json(); } catch { throw new CorePdvError("Resposta inválida da API.", response.status, mutation && (response.ok || response.status === 409 || response.status >= 500)); }
+    if (!response.ok) {
+      const error = object(payload) && object(payload.error) ? payload.error : null;
+      throw new CorePdvError(typeof error?.message === "string" && error.message.length <= 500 ? error.message : "Operação indisponível.", response.status, mutation && response.status >= 500);
+    }
+    if (!object(payload) || !object(payload.data)) throw new CorePdvError("Resposta inválida da API.", response.status, mutation);
+    return payload.data;
+  }
+  const invalid = () => new CorePdvError("Resposta inválida da API.", null, false);
+  return {
+    async search(scope: Scope, term: string, cursor?: Cursor) {
+      const data = await post("/v1/pdv/orders/search", { ...scope, term, ...(cursor ? { cursor } : {}) });
+      if (!Array.isArray(data.items) || data.items.length > 30 || !data.items.every((x: unknown) => object(x) && uuid(x.id) && typeof x.numero === "string" && typeof x.created_at === "string" && typeof x.status === "string" && object(x.cliente) && typeof x.cliente.razao_social === "string") ||
+          !(data.next === null || (object(data.next) && typeof data.next.createdAt === "string" && uuid(data.next.id)))) throw invalid();
+      return { items: data.items as PdvOrder[], next: data.next as Cursor | null };
+    },
+    async items(scope: Scope, orderId: string, afterId?: string) {
+      const data = await post("/v1/pdv/orders/items", { ...scope, orderId, ...(afterId ? { afterId } : {}) });
+      if (!Array.isArray(data.items) || data.items.length > 100 || !data.items.every((x: unknown) => object(x) && uuid(x.id) && typeof x.quantidade === "string" && (x.produto === null || (object(x.produto) && typeof x.produto.nome === "string"))) || !(data.next === null || uuid(data.next))) throw invalid();
+      return { items: data.items as PdvItem[], next: data.next as string | null };
+    },
+    async products(scope: Scope, term: string) {
+      const data = await post("/v1/catalog/services/search", { ...scope, term, page: 1, pageSize: 25 });
+      if (!Array.isArray(data.items) || data.items.length > 25 || !data.items.every((x: unknown) => object(x) && uuid(x.id) && typeof x.nome === "string")) throw invalid();
+      return { items: data.items as CatalogItem[], hasMore: data.hasMore === true };
+    },
+    async create(scope: Scope, input: PdvSaleRequest) {
+      const result = await post("/v1/pdv/orders/create", { ...scope, ...input }, true);
+      if (!object(result.order) || !uuid(result.order.id)) throw new CorePdvError("Resposta de lançamento inválida; consulte o ROL.", null, true);
+      return result;
+    },
+    async receive(scope: Scope, input: { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment; idempotencyKey: string }) {
+      const result = await post("/v1/pdv/orders/receive", { ...scope, ...input }, true);
+      if (!uuid(result.paymentId)) throw new CorePdvError("Resposta de pagamento inválida; confira o ROL e o caixa.", null, true);
+      return result;
+    },
+    async close(scope: Scope, orderId: string) {
+      const result = await post("/v1/pdv/orders/close", { ...scope, orderId }, true);
+      if (result.id !== orderId || result.status !== "entregue") throw new CorePdvError("Resposta de baixa inválida; confira o ROL.", null, true);
+      return result;
+    },
+  };
+}

@@ -4,6 +4,7 @@ import { createCoreCustomerClient, type CustomerSearchInput, type CustomerSearch
 import { createCoreOrderAttachmentsClient } from "@/lib/coreOrderAttachmentsClient";
 import type { OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
 import { coreFilesEnabled } from "./coreDevMode";
+import { createCorePdvClient } from "@/lib/corePdvClient";
 
 type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
 type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string };
@@ -23,6 +24,7 @@ type CoreAuth = {
   search: (input: CustomerSearchInput, signal?: AbortSignal) => Promise<CustomerSearchResult>;
   listOrderAttachments: (orderId: string, tenantId: string, signal?: AbortSignal) => Promise<OrderAttachmentListItem[]>;
   readOrderAttachment: (path: string, tenantId: string, signal?: AbortSignal) => Promise<Blob>;
+  pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
 };
 
 const AuthContext = createContext<CoreAuth | null>(null);
@@ -46,7 +48,7 @@ function sessionExpiry(accessToken: string, expiresIn: number): number {
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
-    return { auth, customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+    return { auth, pdv: createCorePdvClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
       files: coreFilesEnabled()
         ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
   });
@@ -180,6 +182,15 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     search: (input, signal) => searchCustomers(input, signal),
     listOrderAttachments: (orderId, tenantId, signal) => withFiles(signal, files => files.list(orderId, tenantId, signal)),
     readOrderAttachment: (path, tenantId, signal) => withFiles(signal, files => files.read(path, tenantId, signal)),
+    pdv: async operation => {
+      if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.pdv); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

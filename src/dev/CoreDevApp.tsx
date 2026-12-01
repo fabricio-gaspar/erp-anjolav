@@ -9,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
+import CorePdv from "./CorePdv";
 import { coreDevOrigin } from "./coreDevMode";
 
 function CoreLogin() {
@@ -66,7 +67,7 @@ function CoreEntry() {
   const auth = useCoreAuth();
   if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
   if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  return <Navigate to="/pdv/clientes/busca" replace />;
+  return <Navigate to={import.meta.env.VITE_DEV_PDV === "core" ? "/pdv/dev" : "/pdv/clientes/busca"} replace />;
 }
 
 function CoreProtectedRoute() {
@@ -78,6 +79,7 @@ function CoreProtectedRoute() {
     <div className="space-y-4">
       <Alert><AlertTitle>Área ainda não migrada</AlertTitle><AlertDescription>As demais permissões, dados e operações desta área ainda dependem do Supabase. O acesso permanece bloqueado neste modo.</AlertDescription></Alert>
       <Button asChild variant="outline" className="w-full"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
+      {import.meta.env.VITE_DEV_PDV === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/dev">Abrir PDV DEV</Link></Button>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
         setError(null);
@@ -106,6 +108,7 @@ export default function CoreDevApp() {
       <Route path="/forgot-password" element={<CoreForgotPassword />} />
       <Route path="/" element={<CoreEntry />} />
       <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
+      {import.meta.env.VITE_DEV_PDV === "core" && <Route path="/pdv/dev" element={<CorePdv />} />}
       <Route path="*" element={<CoreProtectedRoute />} />
     </Routes></BrowserRouter></CoreAuthProvider>;
   } catch (error) {
