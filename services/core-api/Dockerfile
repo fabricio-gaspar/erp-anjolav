@@ -2,10 +2,10 @@ FROM node:24-bookworm-slim AS runtime
 
 WORKDIR /app
 
-COPY services/core-api/package.json services/core-api/package-lock.json ./
+COPY --chown=node:node services/core-api/package.json services/core-api/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-COPY services/core-api/src ./src
+COPY --chown=node:node services/core-api/src ./src
 
 USER node
 EXPOSE 8080
