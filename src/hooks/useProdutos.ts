@@ -1,3 +1,5 @@
+import { useOptionalCoreAuth } from "@/dev/CoreAuthProvider";
+import { coreCatalogEnabled } from "@/dev/coreDevMode";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -39,7 +41,8 @@ interface UseProdutosOptions {
 
 export function useProdutos(options: UseProdutosOptions = {}) {
   const queryClient = useQueryClient();
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated, cacheScope } = useAuth();
+  const core = useOptionalCoreAuth();
   const { activeArea } = useWorkspace();
   const allowedBusinessUnits = getAllowedProductUnits(activeArea);
 
@@ -49,9 +52,19 @@ export function useProdutos(options: UseProdutosOptions = {}) {
   ]);
 
   const { data: produtos = [], isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["produtos", session?.user.id, activeTenant?.id, activeArea],
-    enabled: options.enabled !== false && Boolean(session?.user.id && activeTenant?.id),
-    queryFn: async () => {
+    queryKey: ["produtos", provider === "core" ? cacheScope : session?.user.id, activeTenant?.id, activeArea],
+    enabled: options.enabled !== false && Boolean(activeTenant?.id && (provider === "core" ? authenticated && cacheScope : session?.user.id)),
+    queryFn: async ({ signal }) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCatalogEnabled()) throw new Error("Catálogo próprio indisponível.");
+        const items: Produto[] = [];
+        for (let page = 1; page <= 400; page++) {
+          const result = await core.catalog(activeArea, (client, scope) => client.search({ ...scope, term: "", page, pageSize: 100, status: "all", category: "all", businessUnit: "all", letter: "TODOS" }, signal));
+          items.push(...result.items);
+          if (!result.hasMore) return items;
+        }
+        throw new Error("Catálogo excede o limite de consulta.");
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar produtos");
       }
@@ -69,6 +82,10 @@ export function useProdutos(options: UseProdutosOptions = {}) {
 
   const createProduto = useMutation({
     mutationFn: async (produto: ProdutoInsert) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCatalogEnabled()) throw new Error("Catálogo próprio indisponível.");
+        return core.catalog(activeArea, (client, scope) => client.save(scope, produto));
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para criar produtos");
       }
@@ -100,6 +117,10 @@ export function useProdutos(options: UseProdutosOptions = {}) {
 
   const updateProduto = useMutation({
     mutationFn: async ({ id, ...updates }: ProdutoUpdate & { id: string }) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCatalogEnabled()) throw new Error("Catálogo próprio indisponível.");
+        return core.catalog(activeArea, (client, scope) => client.save(scope, updates as ProdutoInsert, id));
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para atualizar produtos");
       }
@@ -133,6 +154,10 @@ export function useProdutos(options: UseProdutosOptions = {}) {
 
   const setProdutoStatus = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: "ativo" | "inativo" }) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCatalogEnabled()) throw new Error("Catálogo próprio indisponível.");
+        return core.catalog(activeArea, (client, scope) => client.status(scope, id, status));
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para alterar produtos");
       }
