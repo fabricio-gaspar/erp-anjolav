@@ -1,3 +1,4 @@
+import CoreAdminFinanceSettings from "./CoreAdminFinanceSettings";
 import { Fragment, useCallback, useState } from "react";
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, type Location } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
@@ -15,12 +16,13 @@ import CorePdv from "./CorePdv";
 import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
 import CoreChangePassword from "./CoreChangePassword";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled, coreSupplierDirectoryEnabled } from "./coreDevMode";
+import { coreAgendaEnabled, coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled, coreSupplierDirectoryEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
 import CoreStock from "./CoreStock";
 import CoreSupplierDirectory from "./CoreSupplierDirectory";
 import type { SupplierScope } from "@/lib/coreSupplierDirectoryClient";
 import CoreProduction from "./CoreProduction";
+import CoreAgenda from "./CoreAgenda";
 import CoreIndustrialBilling from "./CoreIndustrialBilling";
 import CoreOrderAttachments from "./CoreOrderAttachments";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
@@ -157,6 +159,7 @@ function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavail
           {corePdvEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/rol`}>Balcão / ROL</Link></Button>}
           {coreCustomerDirectoryEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/clientes`}>Clientes</Link></Button>}
           {coreProductionEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/producao`}>Produção</Link></Button>}
+          {coreAgendaEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/agenda`}>Agenda</Link></Button>}
           {coreStockEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/estoque`}>Estoque</Link></Button>}
           {area === "industrial" && coreSupplierDirectoryEnabled() && <Button asChild variant="outline"><Link to="/industrial/fornecedores">Fornecedores</Link></Button>}
           <Button asChild variant="ghost"><Link to="/pdv/painel">Trocar operação</Link></Button>
@@ -164,8 +167,10 @@ function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavail
           {pdvAreas.map(operation => <Button key={operation.area} asChild variant="outline"><Link to={getPdvFrontPath(operation.area)}>PDV {operation.label}</Link></Button>)}
           {coreSupplierDirectoryEnabled() && <Button asChild variant="outline"><Link to="/admin/cadastros/fornecedores">Fornecedores</Link></Button>}
           {coreProductionEnabled() && <Button asChild variant="outline"><Link to="/dev/producao">Produção</Link></Button>}
+          {coreAgendaEnabled() && <Button asChild variant="outline"><Link to="/admin/operacoes/agenda">Agenda</Link></Button>}
           {coreIndustrialBillingEnabled() && <Button asChild variant="outline"><Link to="/industrial/faturamento">Faturamento industrial</Link></Button>}
           {coreStockEnabled() && <Button asChild variant="outline"><Link to="/admin/estoque">Estoque Central</Link></Button>}
+          {import.meta.env.VITE_DEV_ADMIN_FINANCE_SETTINGS === "core" && auth.state.context?.securityContext.isAdmin === true && <Button asChild variant="outline"><Link to="/dev/configuracoes-financeiras">Configurações financeiras</Link></Button>}
           {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Button asChild variant="outline"><Link to="/dev/funcionarios">Funcionários</Link></Button>}
           {coreFilesEnabled() && <Button asChild variant="outline"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
         </>}
@@ -200,6 +205,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
         <Route path="/pdv" element={<CoreRedirect to="/pdv/painel" />} />
         <Route path="/pdv/painel" element={<CoreNavigation />} />
         <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
+        {import.meta.env.VITE_DEV_ADMIN_FINANCE_SETTINGS === "core" && <Route path="/dev/configuracoes-financeiras" element={<CoreAdminFinanceSettings />} />}
         {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Route path="/dev/funcionarios" element={<CoreEmployeeAdmin />} />}
         {coreFilesEnabled() && <Route path="/dev/anexos" element={<CoreOrderAttachments />} />}
         {corePdvEnabled() && <>
@@ -213,6 +219,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
           <Route path="/industrial/fornecedores" element={<CoreSupplierRoute area="industrial" />} />
           <Route path="/fornecedores" element={<CoreRedirect to="/industrial/fornecedores" />} />
         </>}
+        {coreAgendaEnabled() && <Route path="/admin/operacoes/agenda" element={<CoreAgenda />} />}
         {coreIndustrialBillingEnabled() && <Route path="/industrial/faturamento" element={<CoreIndustrialBilling />} />}
         {coreProductionEnabled() && <>
           <Route path="/dev/producao" element={<CoreProductionRoute />} />
@@ -235,6 +242,10 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
             {coreCustomerDirectoryEnabled() && <>
               <Route path={`${pdv}/clientes`} element={<CoreCustomerDirectory key={area} area={area} />} />
               <Route path={`/${area}/clientes`} element={<CoreRedirect to={`${pdv}/clientes`} />} />
+            </>}
+            {coreAgendaEnabled() && <>
+              <Route path={`${pdv}/agenda`} element={<CoreAgenda key={area} initialArea={area} />} />
+              <Route path={`/${area}/agenda`} element={<CoreAgenda key={area} initialArea={area} />} />
             </>}
             {coreProductionEnabled() && <>
               <Route path={`${pdv}/producao`} element={<CoreProductionRedirect area={area} />} />

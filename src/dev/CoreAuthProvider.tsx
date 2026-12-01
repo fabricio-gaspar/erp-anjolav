@@ -1,3 +1,4 @@
+import { createCoreAdminFinanceSettingsClient } from "@/lib/coreAdminFinanceSettingsClient";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createCoreAuthClient, type AuthContext as CoreContext, type AuthenticationResult } from "@/lib/coreAuthClient";
 import { createCoreCustomerClient, type CustomerSearchArea, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
@@ -9,6 +10,7 @@ import { createCorePdvClient } from "@/lib/corePdvClient";
 import { createCoreSupplierDirectoryClient, type SupplierPage, type SupplierScope } from "@/lib/coreSupplierDirectoryClient";
 import { createCoreStockClient } from "@/lib/coreStockClient";
 import { createCoreIndustrialBillingClient } from "@/lib/coreIndustrialBillingClient";
+import { createCoreAgendaClient } from "@/lib/coreAgendaClient";
 import { createCoreProductionClient } from "@/lib/coreProductionClient";
 import { createCoreEmployeeClient } from "@/lib/coreEmployeeClient";
 import { createDevPublicAssetClient } from "./corePublicAssets";
@@ -44,8 +46,10 @@ type CoreAuth = {
   stock: <T>(operation: (client: ReturnType<typeof createCoreStockClient>) => Promise<T>) => Promise<T>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
   industrialBilling: <T>(operation: (client: ReturnType<typeof createCoreIndustrialBillingClient>) => Promise<T>) => Promise<T>;
+  agenda: <T>(operation: (client: ReturnType<typeof createCoreAgendaClient>) => Promise<T>) => Promise<T>;
   production: <T>(operation: (client: ReturnType<typeof createCoreProductionClient>) => Promise<T>) => Promise<T>;
   customerEditor: <T>(area: CustomerSearchArea, operation: (client: ReturnType<typeof createCoreCustomerWriteClient>, scope: { tenantId: string; area: CustomerSearchArea }) => Promise<T>) => Promise<T>;
+  financeSettings: <T>(operation: (client: ReturnType<typeof createCoreAdminFinanceSettingsClient>) => Promise<T>) => Promise<T>;
   employee: <T>(operation: (client: ReturnType<typeof createCoreEmployeeClient>) => Promise<T>) => Promise<T>;
   publicCompanyLogo: (signal?: AbortSignal) => Promise<string | null>;
 };
@@ -56,7 +60,7 @@ const signedOut: State = { phase: "signed_out", context: null, challenge: null }
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
-    return { auth, suppliers: coreSupplierDirectoryEnabled() ? createCoreSupplierDirectoryClient(origin, auth) : null, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), billing: createCoreIndustrialBillingClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+    return { auth, agenda: createCoreAgendaClient(origin, auth), financeSettings: createCoreAdminFinanceSettingsClient(origin, auth), suppliers: coreSupplierDirectoryEnabled() ? createCoreSupplierDirectoryClient(origin, auth) : null, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), billing: createCoreIndustrialBillingClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
       files: coreFilesEnabled()
         ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
   });
@@ -265,6 +269,15 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
         throw error;
       }
     },
+    financeSettings: async operation => {
+      if (import.meta.env.VITE_DEV_ADMIN_FINANCE_SETTINGS !== "core" || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Configurações indisponíveis ou sessão expirada.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.financeSettings); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
     employee: async operation => {
       if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
       const token = clients.auth.getAccessToken();
@@ -278,6 +291,15 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
       if (!coreIndustrialBillingEnabled() || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Faturamento indisponível ou sessão expirada.");
       const token = clients.auth.getAccessToken();
       try { return await operation(clients.billing); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
+    agenda: async operation => {
+      if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.agenda); }
       catch (error) {
         if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
         throw error;

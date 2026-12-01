@@ -67,6 +67,8 @@ export function loadConfig(environment = process.env) {
 
   const supplierDirectoryEnabled = boolean(environment.ANJOLAV_SUPPLIER_DIRECTORY_ENABLED, false, "ANJOLAV_SUPPLIER_DIRECTORY_ENABLED");
   if (supplierDirectoryEnabled && appEnvironment !== "development") fail("Consulta de fornecedores é exclusiva de development.");
+  const adminFinanceSettingsEnabled = boolean(environment.ANJOLAV_ADMIN_FINANCE_SETTINGS_ENABLED, false, "ANJOLAV_ADMIN_FINANCE_SETTINGS_ENABLED");
+  if (adminFinanceSettingsEnabled && appEnvironment !== "development") fail("Configurações financeiras próprias exigem development.");
 
   const stockEnabled = boolean(environment.ANJOLAV_STOCK_ENABLED, false, "ANJOLAV_STOCK_ENABLED");
   if (stockEnabled && appEnvironment === "production") fail("O estoque em migração não está habilitado para produção.");
@@ -184,6 +186,7 @@ export function loadConfig(environment = process.env) {
     appEnvironment,
     appOrigin,
     adminActivationEnabled,
+    adminFinanceSettingsEnabled,
     adminActivationPage,
     agendaReadEnabled,
     catalogReadEnabled,

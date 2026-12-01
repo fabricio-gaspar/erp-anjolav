@@ -5,6 +5,7 @@ import { AgendaEventMenu } from "./AgendaEventMenu";
 
 interface AgendaEventCardProps {
   agendamento: Agendamento;
+  readOnly?: boolean;
   onMarkCompleted: (agendamento: Agendamento) => void;
   onCancel: (agendamento: Agendamento) => void;
   onReschedule: (agendamento: Agendamento) => void;
@@ -15,6 +16,7 @@ interface AgendaEventCardProps {
 
 export function AgendaEventCard({
   agendamento,
+  readOnly = false,
   onMarkCompleted,
   onCancel,
   onReschedule,
@@ -98,7 +100,7 @@ export function AgendaEventCard({
             </p>
           )}
         </div>
-        {!agendamento.id.startsWith("config-") && (
+        {!readOnly && !agendamento.id.startsWith("config-") && (
           <AgendaEventMenu
             agendamento={agendamento}
             onMarkCompleted={onMarkCompleted}

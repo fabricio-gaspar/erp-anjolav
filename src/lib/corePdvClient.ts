@@ -10,10 +10,13 @@ export type CatalogItem = { id: string; nome: string; codigo: string | null; uni
 export type OpenCashRegister = { id: string; identificador_caixa: string; data_abertura: string };
 type Cursor = { createdAt: string; id: string };
 export class CorePdvError extends Error {
-  constructor(message: string, readonly status: number | null, readonly uncertain: boolean) { super(message); }
+  readonly status: number | null;
+  readonly uncertain: boolean;
+  constructor(message: string, status: number | null, uncertain: boolean) { super(message); this.status = status; this.uncertain = uncertain; }
 }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 // A indicação do navegador não comprova que a API está acessível. A ausência
 // de rede, porém, impede começar uma escrita que não pode ser reconciliada.
 export const pdvBrowserOnline = () => typeof navigator !== "undefined" && navigator.onLine === true;
@@ -43,12 +46,17 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
     async listPayments(scope: Scope, orderId: string) {
       const data = await post("/v1/pdv/payments/list", { ...scope, orderId });
       if (data.success !== true || !Array.isArray(data.payments) || !data.payments.every((p: unknown) =>
-        object(p) && uuid(p.id) && typeof p.valor === "number" && typeof p.canReverse === "boolean" && typeof p.canEdit === "boolean")) throw invalid();
+        object(p) && uuid(p.id) && finite(p.valor) && typeof p.metodo === "string" && typeof p.status === "string" &&
+        typeof p.momento === "string" && typeof p.created_at === "string" && Number.isFinite(Date.parse(p.created_at)) &&
+        typeof p.canReverse === "boolean" && typeof p.canEdit === "boolean")) throw invalid();
       return data.payments as import("@/hooks/usePdvPayments").PdvPaymentSummary[];
     },
     async customerCreditSummary(scope: Scope, clientId: string) {
       const data = await post("/v1/pdv/customers/credit-summary", { ...scope, clientId });
-      if (data.success !== true || !object(data.credit) || typeof data.credit.saldo !== "number" || !Array.isArray(data.credit.lancamentos)) throw invalid();
+      if (data.success !== true || !object(data.credit) || !finite(data.credit.saldo) || !Array.isArray(data.credit.lancamentos) ||
+          !data.credit.lancamentos.every((entry: unknown) => object(entry) && uuid(entry.id) && typeof entry.tipo === "string" &&
+            finite(entry.valor) && finite(entry.saldoApos) && typeof entry.descricao === "string" &&
+            typeof entry.criadoEm === "string" && Number.isFinite(Date.parse(entry.criadoEm)))) throw invalid();
       return data.credit as unknown as import("@/hooks/usePdvPayments").PdvCustomerCreditSummary;
     },
     async openCashRegisters(scope: Scope) {

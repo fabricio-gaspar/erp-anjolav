@@ -44,6 +44,7 @@ export const coreAdminActivationEnabled = () => import.meta.env.DEV && coreDevEn
   import.meta.env.VITE_DEV_ADMIN_ACTIVATION === "core" && localFilesOriginAllowed();
 
 export const corePdvEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PDV === "core";
+export const corePdvFinancialReadsEnabled = () => corePdvEnabled() && import.meta.env.VITE_DEV_PDV_FINANCIAL_READS === "core";
 export const coreCustomerDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_CUSTOMERS === "core";
 export const coreSupplierDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_SUPPLIERS === "core";
 export const coreStockEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_STOCK === "core";
@@ -58,3 +59,5 @@ export const coreLegacyAuthEnabled = () => import.meta.env.DEV && coreDevEnabled
 export const coreCustomerWriteEnabled = () => coreLegacyAuthEnabled() && import.meta.env.VITE_DEV_CUSTOMER_WRITE === "core";
 
 export const coreIndustrialBillingEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_INDUSTRIAL_BILLING === "core";
+
+export const coreAgendaEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_AGENDA === "core";
