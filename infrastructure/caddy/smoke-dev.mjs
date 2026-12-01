@@ -129,7 +129,8 @@ try {
     assert.equal((await request("HEAD", "/")).status, 200);
     assert.equal((await request("GET", "/dev/anexos")).status, 404);
     const disabled = new Set(["/v1/auth/activate", "/v1/auth/admin-activation/consume", "/v1/admin/activation-links",
-      "/v1/auth/password/reset/request", "/v1/auth/password/reset", "/v1/industrial-billing/issue", "/v1/industrial-billing/receive"]);
+      "/v1/auth/password/reset/request", "/v1/auth/password/reset", "/v1/industrial-billing/issue", "/v1/industrial-billing/receive",
+      "/v1/catalog/products/save", "/v1/catalog/products/status"]);
     const supplierOnly = process.env.ANJOLAV_CADDY_SUPPLIER_ONLY === "1";
     if (supplierOnly) assert.ok(apiCode.includes('"POST /v1/suppliers/search"'));
     const routes = supplierOnly ? new Set(["POST /v1/suppliers/search"]) : new Set(Array.from(apiCode.matchAll(/"(GET|POST) (\/v1\/[a-z/-]*[a-z])"/g), match => match[0].slice(1, -1)));

@@ -65,6 +65,7 @@ export function coreCustomerWriteEnabled(): boolean {
 }
 
 export const coreIndustrialBillingEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_INDUSTRIAL_BILLING === "core";
+export const coreCatalogEnabled = () => coreLegacyAuthEnabled() && import.meta.env.VITE_DEV_CATALOG === "core";
 
 export const coreAgendaEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_AGENDA === "core";
 

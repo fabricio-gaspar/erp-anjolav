@@ -155,7 +155,7 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, adminFinanceSettings = null, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, agenda = null, agendaWrites = null, files = null, stock = null, industrialBilling = null, suppliers = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
+export function createApiServer({ auth, adminFinanceSettings = null, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, catalogWrites = null, agenda = null, agendaWrites = null, files = null, stock = null, industrialBilling = null, suppliers = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
@@ -344,6 +344,14 @@ export function createApiServer({ auth, adminFinanceSettings = null, customers, 
         if (Object.keys(payload).some((name) => !allowed.has(name))) throw new ApiError(400, "invalid_request", "Parâmetros de estoque inválidos.");
         const handler = writing ? stock.move : key === "POST /v1/stock/history" ? stock.history : stock.list;
         json(response, 200, { data: await handler({ ...payload, accessToken }) });
+      } else if (["POST /v1/catalog/products/save", "POST /v1/catalog/products/status"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!catalogWrites) throw new ApiError(503, "catalog_write_unavailable", "Escrita de catálogo indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const allowed = new Set(key === "POST /v1/catalog/products/save" ? ["tenantId", "area", "productId", "product"] : ["tenantId", "area", "productId", "status"]);
+        if (Object.keys(payload).some(name => !allowed.has(name))) throw new ApiError(400, "invalid_request", "Parâmetros de catálogo inválidos.");
+        const result = key === "POST /v1/catalog/products/save" ? await catalogWrites.save({ ...payload, accessToken }) : await catalogWrites.status({ ...payload, accessToken });
+        json(response, 200, { data: result });
       } else if (["POST /v1/catalog/products/search", "POST /v1/catalog/services/search", "POST /v1/catalog/products/get"].includes(key)) {
         const accessToken = bearer(request);
         if (!catalog) throw new ApiError(503, "catalog_unavailable", "Catálogo indisponível.");

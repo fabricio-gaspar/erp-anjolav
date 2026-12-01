@@ -1,3 +1,6 @@
+import { useOptionalCoreAuth } from "@/dev/CoreAuthProvider";
+import { coreCatalogEnabled } from "@/dev/coreDevMode";
+import { sanitizeProductDirectorySearch } from "@/lib/productDirectory";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
@@ -36,7 +39,8 @@ export function useProductDirectory({
   businessUnit,
   status,
 }: UseProductDirectoryOptions) {
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated, cacheScope } = useAuth();
+  const core = useOptionalCoreAuth();
   const { activeArea } = useWorkspace();
   const range = getProductDirectoryRange(page, pageSize);
   const searchFilter = buildProductDirectorySearchFilter(search);
@@ -48,7 +52,7 @@ export function useProductDirectory({
   return useQuery({
     queryKey: [
       "product-directory",
-      session?.user.id,
+      provider === "core" ? cacheScope : session?.user.id,
       activeTenant?.id,
       activeArea,
       range.page,
@@ -59,8 +63,14 @@ export function useProductDirectory({
       businessUnit,
       status,
     ],
-    enabled: Boolean(session?.user.id && activeTenant?.id),
-    queryFn: async (): Promise<ProductDirectoryPage> => {
+    enabled: Boolean(activeTenant?.id && (provider === "core" ? authenticated && cacheScope : session?.user.id)),
+    queryFn: async ({ signal }): Promise<ProductDirectoryPage> => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCatalogEnabled()) throw new Error("Catálogo próprio indisponível.");
+        if (incompatibleBusinessUnit) return { produtos: [], total: 0, page: range.page, pageSize: range.pageSize };
+        const data = await core.catalog(activeArea, (client, scope) => client.search({ ...scope, term: sanitizeProductDirectorySearch(search), page: range.page, pageSize: range.pageSize, letter, category, businessUnit, status }, signal));
+        return { produtos: data.items, total: data.total, page: range.page, pageSize: range.pageSize };
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para listar produtos");
       }

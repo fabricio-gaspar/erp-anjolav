@@ -17,6 +17,7 @@ import { createCustomerService } from "./customer-service.mjs";
 import { createAgendaWriteService } from "./agenda-write-service.mjs";
 import { createAgendaService } from "./agenda-service.mjs";
 import { createCatalogService } from "./catalog-service.mjs";
+import { createCatalogWriteService } from "./catalog-write-service.mjs";
 import { createFileService } from "./file-service.mjs";
 import { createDevAttachmentService } from "./dev-attachment-service.mjs";
 import { createPublicAssetService, loadPublicAssetCatalog } from "./public-asset-service.mjs";
@@ -41,6 +42,7 @@ const production = config.productionFlowEnabled ? createProductionService({ auth
 const agenda = config.agendaReadEnabled ? createAgendaService({ authService: auth }) : null;
 const agendaWrites = config.agendaWriteEnabled ? createAgendaWriteService({ authService: auth }) : null;
 const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
+const catalogWrites = config.catalogWriteEnabled ? createCatalogWriteService({ authService: auth }) : null;
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
 const files = config.privateFilesEnabled
   ? createFileService({ authService: auth, catalog: await loadPrivateFileCatalog({ manifestPath: config.privateFilesManifest }),
@@ -53,7 +55,7 @@ const publicAssets = config.publicAssetsEnabled ? createPublicAssetService({ aut
   catalog: await loadPublicAssetCatalog(config.publicAssetsManifest),
   objectStore: await createReadOnlyObjectStore({ directory: config.publicAssetsDirectory, maxObjectBytes: 2*1024*1024 }),
   legacyOrigin: config.publicAssetsLegacyOrigin }) : null;
-const server = createApiServer({ auth, adminFinanceSettings, customers, customerDetails, customerWrites, pdv, production, catalog, agenda, agendaWrites, files, stock, industrialBilling, suppliers, devAttachments, employees, publicAssets, config, pool });
+const server = createApiServer({ auth, adminFinanceSettings, customers, customerDetails, customerWrites, pdv, production, catalog, catalogWrites, agenda, agendaWrites, files, stock, industrialBilling, suppliers, devAttachments, employees, publicAssets, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

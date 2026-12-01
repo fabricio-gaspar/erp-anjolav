@@ -82,7 +82,7 @@ const Produtos = () => {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeArea } = useWorkspace();
-  const { user, activeTenant } = useAuth();
+  const { user, activeTenant, provider } = useAuth();
   const productDraftKey = scopedDraftKey(user?.id, activeTenant?.id, `catalogo:${activeArea}`);
   const filtersDraftKey = scopedDraftKey(user?.id, activeTenant?.id, `catalogo-filtros:${activeArea}`);
   useScopedDirectoryFilters(filtersDraftKey, searchParams, setSearchParams);
@@ -190,6 +190,7 @@ const Produtos = () => {
   };
 
   const handleSubmit = () => {
+    if (provider === "core") { toast.error("Alterações de catálogo ainda não estão disponíveis."); return; }
     if (!formData.nome.trim()) {
       toast.error("Nome do produto é obrigatório");
       return;
@@ -307,6 +308,10 @@ const Produtos = () => {
   };
 
   const applyPriceAdjustment = async () => {
+    if (provider === "core") {
+      toast.error("Reajuste de preços indisponível no catálogo próprio.");
+      return;
+    }
     const percentage = Number(priceAdjustmentPercent.replace(",", "."));
     if (!Number.isFinite(percentage) || percentage < -90 || percentage > 500) {
       toast.error("Informe um percentual entre -90 e 500.");
@@ -423,7 +428,7 @@ const Produtos = () => {
     updateDirectoryParams({ page: totalPages });
   }, [isLoading, page, totalPages, totalProdutos, updateDirectoryParams]);
 
-  const isSaving = createProduto.isPending || updateProduto.isPending || setProdutoStatus.isPending;
+  const isSaving = provider === "core" || createProduto.isPending || updateProduto.isPending || setProdutoStatus.isPending;
   const areaLabel = activeArea === "residencial" ? "Doméstico" : activeArea === "industrial" ? "Industrial" : "Central";
   const isPdvWorkspace = location.pathname.startsWith("/pdv/");
 
@@ -446,11 +451,12 @@ const Produtos = () => {
               >
                 <Download className="h-4 w-4" />Exportar página
               </Button>
-              <Button variant="outline" className="w-full gap-2 sm:w-auto" onClick={() => openPriceAdjustment()}>
+              <Button variant="outline" className="w-full gap-2 sm:w-auto" disabled={provider === "core"} onClick={() => openPriceAdjustment()}>
                 Reajustar preços
               </Button>
               <Button
                 className="w-full gap-2 font-bold sm:w-auto"
+                disabled={provider === "core"}
                 onClick={() => {
                   if (showForm) setShowForm(false);
                   else if (productDraftDirty) setShowForm(true);
@@ -468,6 +474,7 @@ const Produtos = () => {
         />
 
         <div className="space-y-3">
+          {provider === "core" && <p role="status" className="rounded-md border bg-muted p-3 text-sm">Consulta disponível. Alterações de produtos e reajustes ainda não estão disponíveis neste ambiente.</p>}
           <ProdutoStats produtos={produtos} total={totalProdutos} />
 
           <div className="content-panel space-y-5">
@@ -594,21 +601,21 @@ const Produtos = () => {
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end" className="w-44">
-                                <DropdownMenuItem onClick={() => handleEdit(produto)}>
+                                <DropdownMenuItem disabled={provider === "core"} onClick={() => handleEdit(produto)}>
                                   <Pencil className="mr-2 h-4 w-4" />Editar
                                 </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => handleDuplicate(produto)}>
+                                <DropdownMenuItem disabled={provider === "core"} onClick={() => handleDuplicate(produto)}>
                                   <Copy className="mr-2 h-4 w-4" />Duplicar
                                 </DropdownMenuItem>
-                                <DropdownMenuItem onClick={() => openPriceAdjustment(produto)}>
+                                <DropdownMenuItem disabled={provider === "core"} onClick={() => openPriceAdjustment(produto)}>
                                   Ajustar preço
                                 </DropdownMenuItem>
                                 {active ? (
-                                  <DropdownMenuItem onClick={() => setProdutoToArchive(produto)}>
+                                  <DropdownMenuItem disabled={provider === "core"} onClick={() => setProdutoToArchive(produto)}>
                                     <Archive className="mr-2 h-4 w-4" />Arquivar
                                   </DropdownMenuItem>
                                 ) : (
-                                  <DropdownMenuItem onClick={() => handleReactivate(produto)}>
+                                  <DropdownMenuItem disabled={provider === "core"} onClick={() => handleReactivate(produto)}>
                                     <RotateCcw className="mr-2 h-4 w-4" />Reativar
                                   </DropdownMenuItem>
                                 )}
