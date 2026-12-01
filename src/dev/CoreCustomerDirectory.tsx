@@ -1,3 +1,4 @@
+import { CoreDevBrand } from "./CoreDevBrand";
 // The directory uses its own endpoint, which checks the clientes module.
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -28,6 +29,7 @@ function Directory({ area, employeeId, tenantId, scope }: { area: CustomerSearch
   const waiting = Boolean(trimmed) && (trimmed !== term || query.isFetching);
   const rows = trimmed && trimmed === term && !waiting && !query.isError ? query.data ?? [] : [];
   return <main className="mx-auto max-w-6xl space-y-5 p-6 text-foreground">
+    <CoreDevBrand />
     <header className="flex flex-wrap items-center justify-between gap-4">
       <div><p className="text-xs font-semibold uppercase text-muted-foreground">Consulta de clientes</p><h1 className="text-2xl font-bold">Clientes {area === "industrial" ? "Industrial" : "Doméstico"}</h1></div>
       <div className="flex flex-wrap gap-2">

@@ -7,12 +7,15 @@ import { loadConfig } from "./config.mjs";
 import { createStockService } from "./stock-service.mjs";
 import { createIndustrialBillingService } from "./industrial-billing-service.mjs";
 import { createPdvService } from "./pdv-service.mjs";
+import { createEmployeeService } from "./employee-service.mjs";
 import { createProductionService } from "./production-service.mjs";
 import { createCustomerDetailService } from "./customer-detail-service.mjs";
+import { createCustomerWriteService } from "./customer-write-service.mjs";
 import { createCustomerService } from "./customer-service.mjs";
 import { createCatalogService } from "./catalog-service.mjs";
 import { createFileService } from "./file-service.mjs";
 import { createDevAttachmentService } from "./dev-attachment-service.mjs";
+import { createPublicAssetService, loadPublicAssetCatalog } from "./public-asset-service.mjs";
 import { createReadOnlyObjectStore } from "./object-store.mjs";
 import { loadPrivateFileCatalog } from "./private-file-catalog.mjs";
 import { createPool } from "./database.mjs";
@@ -23,9 +26,11 @@ const pool = createPool(config);
 const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
 const customerDetails = config.customerDetailsEnabled ? createCustomerDetailService({ authService: auth }) : null;
+const customerWrites = config.customerWriteEnabled ? createCustomerWriteService({ authService: auth }) : null;
 const stock = config.stockEnabled ? createStockService({ authService: auth }) : null;
 const industrialBilling = config.industrialBillingEnabled ? createIndustrialBillingService({ authService: auth }) : null;
 const pdv = config.pdvEnabled ? createPdvService({ authService: auth, offlineEnabled: config.pdvOfflineEnabled }) : null;
+const employees = config.employeeManageEnabled ? createEmployeeService({ authService: auth }) : null;
 const production = config.productionFlowEnabled ? createProductionService({ authService: auth }) : null;
 const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
@@ -36,7 +41,11 @@ const files = config.privateFilesEnabled
     }) })
   : null;
 const devAttachments = config.devDbAttachmentsEnabled ? createDevAttachmentService({ authService: auth }) : null;
-const server = createApiServer({ auth, customers, customerDetails, pdv, production, catalog, files, stock, industrialBilling, devAttachments, config, pool });
+const publicAssets = config.publicAssetsEnabled ? createPublicAssetService({ authService: auth,
+  catalog: await loadPublicAssetCatalog(config.publicAssetsManifest),
+  objectStore: await createReadOnlyObjectStore({ directory: config.publicAssetsDirectory, maxObjectBytes: 2*1024*1024 }),
+  legacyOrigin: config.publicAssetsLegacyOrigin }) : null;
+const server = createApiServer({ auth, customers, customerDetails, customerWrites, pdv, production, catalog, files, stock, industrialBilling, devAttachments, employees, publicAssets, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

@@ -1,3 +1,4 @@
+import { CoreDevBrand } from "./CoreDevBrand";
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, Navigate } from "react-router-dom";
@@ -32,6 +33,7 @@ function SearchContent({ actorId, tenantId }: { actorId: string; tenantId: strin
   const loading = Boolean(trimmed) && (trimmed !== term || query.isFetching);
   const clients = trimmed && trimmed === term ? query.data ?? [] : [];
   return <main className="pdv-app-shell mx-auto max-w-2xl space-y-5 p-6 text-foreground">
+    <CoreDevBrand />
     <h1 className="text-2xl font-bold">Busca de clientes do PDV</h1>
     <p className="text-sm text-muted-foreground">Consulta em DEV, somente leitura. A seleção e as demais operações do caixa ainda não estão disponíveis.</p>
     <label className="block text-sm font-medium">Operação

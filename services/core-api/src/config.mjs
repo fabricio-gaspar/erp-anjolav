@@ -73,6 +73,8 @@ export function loadConfig(environment = process.env) {
 
   const pdvEnabled = boolean(environment.ANJOLAV_PDV_ENABLED, false, "ANJOLAV_PDV_ENABLED");
   if (pdvEnabled && appEnvironment === "production") fail("O PDV em migração não está habilitado para produção.");
+  const employeeManageEnabled = boolean(environment.ANJOLAV_EMPLOYEE_MANAGE_ENABLED, false, "ANJOLAV_EMPLOYEE_MANAGE_ENABLED");
+  if (employeeManageEnabled && appEnvironment !== "development") fail("Gestão própria de funcionários exige development.");
   const pdvOfflineEnabled = boolean(environment.ANJOLAV_PDV_OFFLINE_ENABLED, false, "ANJOLAV_PDV_OFFLINE_ENABLED");
   if (pdvOfflineEnabled && (!pdvEnabled || appEnvironment !== "development")) fail("A fila PDV exige PDV habilitado em development.");
   const adminActivationEnabled = boolean(environment.ANJOLAV_ADMIN_ACTIVATION_ENABLED, false, "ANJOLAV_ADMIN_ACTIVATION_ENABLED");
@@ -83,9 +85,27 @@ export function loadConfig(environment = process.env) {
 
   const customerDetailsEnabled = boolean(environment.ANJOLAV_CUSTOMER_DETAILS_ENABLED, false, "ANJOLAV_CUSTOMER_DETAILS_ENABLED");
   if (customerDetailsEnabled && appEnvironment === "production") fail("Detalhes de clientes em migração não estão habilitados para produção.");
+  const customerWriteEnabled = boolean(environment.ANJOLAV_CUSTOMER_WRITE_ENABLED, false, "ANJOLAV_CUSTOMER_WRITE_ENABLED");
+  if (customerWriteEnabled && appEnvironment !== "development") fail("Escrita de clientes é exclusiva de development.");
 
   const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
   if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
+
+  const publicAssetsEnabled = boolean(environment.ANJOLAV_PUBLIC_ASSETS_ENABLED, false, "ANJOLAV_PUBLIC_ASSETS_ENABLED");
+  const publicAssetsDirectory = environment.ANJOLAV_PUBLIC_ASSETS_DIR?.trim() || null;
+  const publicAssetsManifest = environment.ANJOLAV_PUBLIC_ASSETS_MANIFEST?.trim() || null;
+  const publicAssetsLegacyOrigin = environment.ANJOLAV_PUBLIC_ASSETS_LEGACY_ORIGIN?.trim() || null;
+  if (publicAssetsEnabled) {
+    let legacy;
+    try { legacy = new URL(publicAssetsLegacyOrigin); } catch { fail("Origem legada dos ativos inválida."); }
+    if (appEnvironment !== "development" || !publicAssetsDirectory || !publicAssetsManifest ||
+        !path.isAbsolute(publicAssetsDirectory) || !path.isAbsolute(publicAssetsManifest) ||
+        publicAssetsDirectory.includes("\0") || publicAssetsManifest.includes("\0") ||
+        legacy.protocol !== "https:" || !/^[a-z0-9-]+\.supabase\.co$/.test(legacy.hostname) ||
+        legacy.origin !== publicAssetsLegacyOrigin || legacy.username || legacy.password || legacy.pathname !== "/" || legacy.search || legacy.hash) {
+      fail("Ativos públicos exigem DEV, caminhos absolutos e origem legada explícita.");
+    }
+  }
 
   // Optional and explicitly restricted to non-production environments.
   const privateFilesEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_ENABLED, false, "ANJOLAV_PRIVATE_FILES_ENABLED");
@@ -159,8 +179,10 @@ export function loadConfig(environment = process.env) {
     adminActivationPage,
     catalogReadEnabled,
     customerDetailsEnabled,
+    customerWriteEnabled,
     industrialBillingEnabled,
     pdvEnabled,
+    employeeManageEnabled,
     pdvOfflineEnabled,
     stockEnabled,
     productionFlowEnabled,
@@ -179,6 +201,10 @@ export function loadConfig(environment = process.env) {
     privateFilesManifest,
     privateFilesEnabled,
     privateFilesHttpsProxyEnabled,
+    publicAssetsEnabled,
+    publicAssetsDirectory,
+    publicAssetsManifest,
+    publicAssetsLegacyOrigin,
     devDbAttachmentsEnabled,
     port: integer(environment.PORT, 8080, { min: 1, max: 65_535, name: "PORT" }),
     refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),

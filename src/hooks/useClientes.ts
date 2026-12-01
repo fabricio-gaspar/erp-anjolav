@@ -1,6 +1,9 @@
 import { clientCatalogQuery } from "@/lib/clientCatalogQuery";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useOptionalCoreAuth } from "@/dev/CoreAuthProvider";
+import { coreCustomerWriteEnabled } from "@/dev/coreDevMode";
+import type { CustomerSearchArea } from "@/lib/coreCustomerClient";
 import { toast } from "sonner";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -111,10 +114,21 @@ function clientIdentityRpcArgs(input: ClientIdentityDraft) {
   };
 }
 
+function coreArea(area: string): CustomerSearchArea {
+  if (area !== "industrial" && area !== "residencial") throw new Error("Selecione uma operação para o cadastro.");
+  return area;
+}
+
 export function useReviewClientDuplicates() {
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated } = useAuth();
+  const { activeArea } = useWorkspace();
+  const core = useOptionalCoreAuth();
   return useMutation({
     mutationFn: async (input: ClientIdentityDraft) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCustomerWriteEnabled()) throw new Error("Cadastro próprio indisponível.");
+        return core.customerEditor(coreArea(activeArea), (client, scope) => client.review(scope, input));
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para revisar duplicidades");
       }
@@ -136,9 +150,15 @@ export function useReviewClientDuplicates() {
 
 export function useSaveClientIdentity() {
   const queryClient = useQueryClient();
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated } = useAuth();
+  const { activeArea } = useWorkspace();
+  const core = useOptionalCoreAuth();
   return useMutation({
     mutationFn: async (input: ClientIdentityDraft) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCustomerWriteEnabled()) throw new Error("Cadastro próprio indisponível.");
+        return core.customerEditor(coreArea(activeArea), (client, scope) => client.save(scope, input));
+      }
       if (!session?.user.id || !activeTenant?.id) {
         throw new Error("Uma sessão autenticada e uma empresa ativa são obrigatórias para salvar o cliente");
       }
@@ -151,7 +171,7 @@ export function useSaveClientIdentity() {
     },
     onSuccess: (client) => {
       queryClient.invalidateQueries({ queryKey: ["clientes"] });
-      queryClient.invalidateQueries({ queryKey: ["cliente", session?.user.id, activeTenant?.id, client.id] });
+      queryClient.invalidateQueries({ queryKey: provider === "core" ? ["cliente"] : ["cliente", session?.user.id, activeTenant?.id, client.id] });
       queryClient.invalidateQueries({ queryKey: ["client-directory"] });
       queryClient.invalidateQueries({ queryKey: ["client-profile"] });
       toast.success("Cliente salvo com sucesso!");
@@ -305,10 +325,15 @@ export function useClientes({ enabled = true }: { enabled?: boolean } = {}) {
 
 export function useClienteById(clienteId: string | null, enabled = true) {
   const { activeArea } = useWorkspace();
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated, cacheScope } = useAuth();
+  const core = useOptionalCoreAuth();
   return useQuery({
-    queryKey: ["cliente", session?.user.id, activeTenant?.id, clienteId, activeArea],
-    queryFn: async () => {
+    queryKey: ["cliente", session?.user.id ?? cacheScope, activeTenant?.id, clienteId, activeArea],
+    queryFn: async ({ signal }) => {
+      if (provider === "core") {
+        if (!clienteId || !authenticated || !activeTenant?.id || !core || !coreCustomerWriteEnabled()) throw new Error("Cadastro próprio indisponível.");
+        return core.customerEditor(coreArea(activeArea), (client, scope) => client.get(scope, clienteId, signal));
+      }
       if (!clienteId || !session?.user.id || !activeTenant?.id) return null;
       let query = supabase
         .from("clientes")
@@ -320,15 +345,21 @@ export function useClienteById(clienteId: string | null, enabled = true) {
       if (error) throw error;
       return data as Cliente | null;
     },
-    enabled: enabled && Boolean(clienteId && session?.user.id && activeTenant?.id),
+    enabled: enabled && Boolean(clienteId && activeTenant?.id && (provider === "core" ? authenticated && cacheScope && coreCustomerWriteEnabled() : session?.user.id)),
   });
 }
 
 function useClientAddressesQuery(clienteId: string | null, enabled = true) {
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated, cacheScope } = useAuth();
+  const { activeArea } = useWorkspace();
+  const core = useOptionalCoreAuth();
   return useQuery({
-    queryKey: ["endereco_cliente", session?.user.id, activeTenant?.id, clienteId],
-    queryFn: async () => {
+    queryKey: ["endereco_cliente", session?.user.id ?? cacheScope, activeTenant?.id, clienteId, activeArea],
+    queryFn: async ({ signal }) => {
+      if (provider === "core") {
+        if (!clienteId || !authenticated || !activeTenant?.id || !core || !coreCustomerWriteEnabled()) throw new Error("Endereços indisponíveis.");
+        return core.customerEditor(coreArea(activeArea), (client, scope) => client.addresses(scope, clienteId, signal));
+      }
       if (!clienteId || !session?.user.id || !activeTenant?.id) return [] as EnderecoCliente[];
       const { data, error } = await supabase
         .from("enderecos_clientes")
@@ -341,7 +372,7 @@ function useClientAddressesQuery(clienteId: string | null, enabled = true) {
       if (error) throw error;
       return (data ?? []) as EnderecoCliente[];
     },
-    enabled: enabled && Boolean(clienteId && session?.user.id && activeTenant?.id),
+    enabled: enabled && Boolean(clienteId && activeTenant?.id && (provider === "core" ? authenticated && cacheScope && coreCustomerWriteEnabled() : session?.user.id)),
   });
 }
 
@@ -349,11 +380,17 @@ function useClientAddressesQuery(clienteId: string | null, enabled = true) {
 // exclusão definitiva atômicas no banco.
 export function useEnderecosCliente(clienteId: string | null) {
   const queryClient = useQueryClient();
-  const { activeTenant, session } = useAuth();
+  const { activeTenant, session, provider, authenticated } = useAuth();
+  const { activeArea } = useWorkspace();
+  const core = useOptionalCoreAuth();
   const query = useClientAddressesQuery(clienteId);
 
   const saveAddress = useMutation({
     mutationFn: async (address: ClientAddressDraft) => {
+      if (provider === "core") {
+        if (!authenticated || !activeTenant?.id || !core || !coreCustomerWriteEnabled() || !clienteId || address.clientId !== clienteId) throw new Error("Endereço indisponível.");
+        return core.customerEditor(coreArea(activeArea), (client, scope) => client.saveAddress(scope, clienteId, address));
+      }
       if (!activeTenant?.id || !session?.user.id || !clienteId || address.clientId !== clienteId) {
         throw new Error("Sessão, empresa e cliente são obrigatórios para salvar o endereço");
       }
@@ -394,6 +431,7 @@ export function useEnderecosCliente(clienteId: string | null) {
 
   const deleteAddress = useMutation({
     mutationFn: async (addressId: string) => {
+      if (provider === "core") throw new Error("Exclusão indisponível na API própria.");
       if (!activeTenant?.id || !session?.user.id || !clienteId) {
         throw new Error("Sessão, empresa e cliente são obrigatórios para excluir o endereço");
       }

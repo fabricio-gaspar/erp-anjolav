@@ -5,11 +5,11 @@ set -euo pipefail
 umask 077
 
 if [ "$#" -ne 7 ]; then
-  echo 'Uso: run-local.sh inventory|permissions|controlled-apply|controlled-rollback|apply|rollback|actor-apply|actor-rollback PG17_BIN ROLES_LIST ROLES_SHA256 SCHEMA_CUSTOM SCHEMA_SHA256 OUTPUT_DIR' >&2
+  echo 'Uso: run-local.sh inventory|permissions|controlled-apply|controlled-rollback|rol-apply|rol-inventory|apply|rollback|actor-apply|actor-rollback PG17_BIN ROLES_LIST ROLES_SHA256 SCHEMA_CUSTOM SCHEMA_SHA256 OUTPUT_DIR' >&2
   exit 2
 fi
 mode=$1; pg_bin=$2; roles_file=$3; roles_sha=$4; archive=$5; archive_sha=$6; output_dir=$7
-case "$mode" in inventory|permissions|controlled-apply|controlled-rollback|apply|rollback|actor-apply|actor-rollback) ;; *) echo 'Modo inválido' >&2; exit 2;; esac
+case "$mode" in inventory|permissions|controlled-apply|controlled-rollback|rol-apply|rol-inventory|apply|rollback|actor-apply|actor-rollback) ;; *) echo 'Modo inválido' >&2; exit 2;; esac
 case "$pg_bin:$roles_file:$archive" in /*:/*:/*) ;; *) echo 'Binários e arquivos devem ter caminhos absolutos' >&2; exit 2;; esac
 case "$roles_sha$archive_sha" in *[!0-9a-f]*|'') echo 'Hashes devem ser hexadecimais minúsculos' >&2; exit 2;; esac
 [ "${#roles_sha}" -eq 64 ] && [ "${#archive_sha}" -eq 64 ] || { echo 'SHA-256 inválido' >&2; exit 2; }
@@ -21,7 +21,7 @@ for tool in postgres initdb pg_ctl createdb psql pg_restore; do
   [ -x "$pg_bin/$tool" ] || { echo "Binário ausente: $tool" >&2; exit 2; }
 done
 case "$(env -i "$pg_bin/postgres" --version)" in 'postgres (PostgreSQL) 17.'*) ;; *) echo 'Binários devem ser PostgreSQL 17' >&2; exit 2;; esac
-if [ "$mode" = controlled-apply ]; then
+if [ "$mode" = controlled-apply ] || [ "$mode" = rol-apply ]; then
   [ -x "$pg_bin/pg_dump" ] || { echo 'pg_dump 17 ausente' >&2; exit 2; }
   case "$(env -i "$pg_bin/pg_dump" --version)" in 'pg_dump (PostgreSQL) 17.'*) ;; *) echo 'pg_dump deve ser PostgreSQL 17' >&2; exit 2;; esac
 fi
@@ -57,7 +57,7 @@ fi
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 # A reviewed manifest is treated only as data; it cannot execute psql or SQL.
 audit_params=()
-if [ "$mode" != inventory ] && [ "$mode" != permissions ] && [ "$mode" != controlled-apply ] && [ "$mode" != controlled-rollback ]; then
+if [ "$mode" != inventory ] && [ "$mode" != permissions ] && [ "$mode" != controlled-apply ] && [ "$mode" != controlled-rollback ] && [ "$mode" != rol-apply ] && [ "$mode" != rol-inventory ]; then
   manifest="$script_dir/01-manifesto-auditoria.txt"
   [ -f "$manifest" ] || { echo 'Manifesto de auditoria ausente' >&2; exit 2; }
   seen=' '; count=0
@@ -146,12 +146,14 @@ case "$mode" in
  permissions) sql="$script_dir/06-matriz-permissoes.sql"; out="$output_real/anjolav-permissoes-$nonce.txt";;
  controlled-apply) sql="$script_dir/07-aplicar-controlado.sql"; out="$output_real/anjolav-controlado-$nonce.txt";;
  controlled-rollback) sql="$script_dir/08-reverter-controlado.sql"; out="$output_real/anjolav-controlado-reversao-$nonce.txt";;
+ rol-apply) sql="$script_dir/../../rol-dev/01-preparar-rol-dev.sql"; out="$output_real/anjolav-rol-$nonce.txt";;
+ rol-inventory) sql="$script_dir/../../rol-dev/02-inventario-transitivo.sql"; out="$output_real/anjolav-rol-inventario-$nonce.txt";;
  apply) sql="$script_dir/02-aplicar-como-postgres.sql"; out="$output_real/anjolav-replay-aplicacao-$nonce.txt";;
  rollback) sql="$script_dir/03-reverter-como-postgres.sql"; out="$output_real/anjolav-replay-reversao-$nonce.txt";;
  actor-apply) sql="$script_dir/04-ator-conceder.sql"; out="$output_real/anjolav-ator-aplicacao-$nonce.txt";;
  actor-rollback) sql="$script_dir/05-ator-reverter.sql"; out="$output_real/anjolav-ator-reversao-$nonce.txt";;
 esac
-if [ "$mode" = controlled-apply ] || [ "$mode" = controlled-rollback ]; then
+if [ "$mode" = controlled-apply ] || [ "$mode" = controlled-rollback ] || [ "$mode" = rol-apply ]; then
   # All three connections use this newly-created socket and cannot reach a
   # pre-existing database. Do not auto-approve or fabricate a manifest.
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
@@ -160,19 +162,28 @@ if [ "$mode" = controlled-apply ] || [ "$mode" = controlled-rollback ]; then
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$sql" -o "$out"
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$script_dir/00-inventario.sql" -o "$output_real/anjolav-depois-$nonce.txt"
-  if [ "$mode" = controlled-apply ]; then
+  if [ "$mode" = controlled-apply ] || [ "$mode" = rol-apply ]; then
     # Preserve only a schema-only synthetic archive, for the reverse operation.
     env -i "$pg_bin/pg_dump" --schema-only --format=custom -h "$lab_root/socket" -p 55432 -U postgres -d "$db" -f "$lab_root/corrigido.dump"
     chmod 600 "$lab_root/corrigido.dump"
     mv "$lab_root/corrigido.dump" "$output_real/anjolav-corrigido-$nonce.dump"
     shasum -a 256 "$output_real/anjolav-corrigido-$nonce.dump" > "$output_real/anjolav-corrigido-$nonce.sha256"
+    if [ "$mode" = rol-apply ]; then
+      cp "$roles_file" "$lab_root/roles-corrigidas.list"
+      if ! LC_ALL=C grep -Eq '^ROLE anjolav_pdv_baixa_owner NOLOGIN NOINHERIT$' "$lab_root/roles-corrigidas.list"; then
+        printf '\nROLE anjolav_pdv_baixa_owner NOLOGIN NOINHERIT\n' >> "$lab_root/roles-corrigidas.list"
+      fi
+      chmod 600 "$lab_root/roles-corrigidas.list"
+      mv "$lab_root/roles-corrigidas.list" "$output_real/anjolav-roles-rol-$nonce.list"
+      shasum -a 256 "$output_real/anjolav-roles-rol-$nonce.list" > "$output_real/anjolav-roles-rol-$nonce.sha256"
+    fi
     echo "Esquema sintético corrigido: $output_real/anjolav-corrigido-$nonce.dump"
   fi
 elif [ "$mode" = rollback ]; then
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" "${audit_params[@]}" \
    -c "SET anjolav.replay_admin_rollback='REPLAY_ANTIGO_INSEGURO_CONTINUARA_SEM_EXECUTE'" -f "$sql" -o "$out"
-elif [ "$mode" = inventory ] || [ "$mode" = permissions ]; then
+elif [ "$mode" = inventory ] || [ "$mode" = permissions ] || [ "$mode" = rol-inventory ]; then
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$sql" -o "$out"
 else

@@ -1,0 +1,21 @@
+# Optional DEV-only read-only bind of a separately verified offline import.
+services:
+  core-api:
+    environment:
+      ANJOLAV_PUBLIC_ASSETS_ENABLED: ${ANJOLAV_PUBLIC_ASSETS_ENABLED:-false}
+      ANJOLAV_PUBLIC_ASSETS_DIR: /var/lib/anjolav/public-assets
+      ANJOLAV_PUBLIC_ASSETS_MANIFEST: /var/lib/anjolav/public-catalog/manifest.json
+      ANJOLAV_PUBLIC_ASSETS_LEGACY_ORIGIN: ${ANJOLAV_PUBLIC_ASSETS_LEGACY_ORIGIN:?origem_legada_dev_obrigatoria}
+    volumes:
+      - type: bind
+        source: ${ANJOLAV_DEV_PUBLIC_ASSETS_DIR:?diretorio_publico_dev_importado}
+        target: /var/lib/anjolav/public-assets
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ANJOLAV_DEV_PUBLIC_ASSETS_MANIFEST:?manifesto_publico_dev_importado}
+        target: /var/lib/anjolav/public-catalog/manifest.json
+        read_only: true
+        bind:
+          create_host_path: false

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
+import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
 import { coreAdminActivationEnabled, coreDevOrigin, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
@@ -89,6 +90,7 @@ function CoreProtectedRoute() {
       {import.meta.env.VITE_DEV_PDV === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/dev">Abrir PDV DEV</Link></Button>}
       {coreStockEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/residencial/estoque">Abrir estoque</Link></Button>}
       {coreProductionEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/producao">Abrir produção DEV</Link></Button>}
+      {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Button asChild variant="outline" className="w-full"><Link to="/dev/funcionarios">Funcionários</Link></Button>}
       {coreFilesEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
@@ -114,6 +116,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
       <Route path="/" element={<CoreEntry />} />
       <Route path="/dev/inicio" element={<CoreProtectedRoute />} />
       <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
+      {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Route path="/dev/funcionarios" element={<CoreEmployeeAdmin />} />}
       {coreFilesEnabled() && <Route path="/dev/anexos" element={<CoreOrderAttachments />} />}
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/domestico/clientes" element={<CoreCustomerDirectory area="residencial" />} />}
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/industrial/clientes" element={<CoreCustomerDirectory area="industrial" />} />}

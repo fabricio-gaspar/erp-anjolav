@@ -5,13 +5,25 @@
   route {
     @anjolav_allowed_post {
       method POST
-      path /v1/auth/login /v1/auth/refresh /v1/auth/logout /v1/auth/mfa/enroll /v1/auth/mfa/verify /v1/order-attachments/list /v1/files/read /v1/dev-order-attachments/list /v1/dev-order-attachments/read /v1/dev-order-attachments/pending /v1/dev-order-attachments/reserve /v1/dev-order-attachments/resolve /v1/dev-order-attachments/upload
+      path /v1/public-assets/company-logo /v1/auth/login /v1/auth/refresh /v1/auth/logout /v1/auth/mfa/enroll /v1/auth/mfa/verify /v1/order-attachments/list /v1/files/read /v1/dev-order-attachments/list /v1/dev-order-attachments/read /v1/dev-order-attachments/pending /v1/dev-order-attachments/reserve /v1/dev-order-attachments/resolve /v1/dev-order-attachments/upload
     }
     @anjolav_allowed_context {
       method GET
       path /v1/auth/context
     }
     reverse_proxy @anjolav_allowed_post unix//run/anjolav-dev-api/api.sock {
+      header_up Host dev.anjolav.wfdigital.com.br
+      header_up X-Anjolav-Dev-Proxy caddy-uds-v1
+      header_up -Forwarded
+      header_up -X-Real-IP
+      header_up -Cf-*
+      header_up -X-Envoy-*
+    }
+    @anjolav_public_images {
+      method GET
+      path /v1/public-assets/*
+    }
+    reverse_proxy @anjolav_public_images unix//run/anjolav-dev-api/api.sock {
       header_up Host dev.anjolav.wfdigital.com.br
       header_up X-Anjolav-Dev-Proxy caddy-uds-v1
       header_up -Forwarded

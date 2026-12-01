@@ -53,3 +53,4 @@ export const coreManualRecoveryEnabled = () => import.meta.env.DEV && coreDevEna
 
 export const coreLegacyAuthEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
   import.meta.env.VITE_DEV_LEGACY_AUTH === "core" && localFilesOriginAllowed();
+export const coreCustomerWriteEnabled = () => coreLegacyAuthEnabled() && import.meta.env.VITE_DEV_CUSTOMER_WRITE === "core";

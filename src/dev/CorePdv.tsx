@@ -1,3 +1,4 @@
+import { CoreDevBrand } from "./CoreDevBrand";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -210,6 +211,7 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   }
 
   return <main className="pdv-app-shell mx-auto max-w-5xl space-y-5 p-5 text-foreground">
+    <CoreDevBrand />
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">PDV — DEV</h1><p className="text-sm text-muted-foreground">Atendimento pela API própria, sujeito às permissões e à disponibilidade do ambiente.</p></div><div className="flex gap-2"><Button asChild variant="outline"><Link to="/pdv/clientes/busca">Clientes</Link></Button>{coreStockEnabled() && <Button asChild variant="outline"><Link to={area === "industrial" ? "/pdv/industrial/estoque" : "/pdv/domestico/estoque"}>Estoque</Link></Button>}<Button variant="outline" disabled={busy || auth.busy} onClick={() => void run(auth.logout)}>Sair</Button></div></header>
     <label className="block max-w-xs text-sm font-medium">Operação<select className={field} value={area} disabled={busy} onChange={event => changeArea(event.target.value as CustomerSearchArea)}><option value="residencial">Residencial</option><option value="industrial">Industrial</option></select></label>
     {!browserOnline && <p role="status" className="rounded border border-amber-600 p-3">Sem conexão detectada. Pagamentos e baixas estão bloqueados. Se a fila estiver autorizada, o atendimento pode ser salvo como pendente, sem criar um ROL.</p>}

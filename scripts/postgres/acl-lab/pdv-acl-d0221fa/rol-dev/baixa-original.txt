@@ -1,0 +1,30 @@
+CREATE OR REPLACE FUNCTION public.dar_baixa_rol_pdv(_ordem_servico_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+DECLARE
+  v_order public.ordens_servico%ROWTYPE;
+  v_paid numeric(12,2);
+BEGIN
+  SELECT * INTO v_order FROM public.ordens_servico WHERE id = _ordem_servico_id AND tenant_id = private.current_tenant_id() FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'ROL não encontrado'; END IF;
+  IF NOT private.has_any_module_access(ARRAY['caixa','ordens','producao']::text[]) THEN
+    RAISE EXCEPTION 'Sem permissão para dar baixa no ROL';
+  END IF;
+  IF v_order.status IN ('entregue', 'cancelada', 'cancelado') THEN
+    RAISE EXCEPTION 'Este ROL já está encerrado';
+  END IF;
+  SELECT coalesce(sum(valor), 0) INTO v_paid
+  FROM public.pdv_pagamentos
+  WHERE ordem_servico_id = v_order.id AND status IN ('CONFIRMADO', 'EM_REVISAO');
+  IF v_paid + 0.009 < coalesce(v_order.valor_total, 0) THEN
+    RAISE EXCEPTION 'Receba o saldo pendente antes de dar baixa neste ROL';
+  END IF;
+  UPDATE public.ordens_servico
+  SET status = 'entregue', data_entrega = coalesce(data_entrega, current_date), status_logistica = 'entregue', updated_at = now()
+  WHERE id = v_order.id;
+  RETURN jsonb_build_object('id', v_order.id, 'status', 'entregue', 'dataEntrega', current_date);
+END;
+$function$

@@ -26,7 +26,7 @@ async function start() {
       throw new Error("Origem de anexos DEV não autorizada.");
     }
     if (import.meta.env.VITE_DEV_LEGACY_AUTH === "core" && !coreLegacyAuthEnabled()) throw new Error("Ponte do ERP exige DEV local direto.");
-    if (coreLegacyAuthEnabled()) {
+    if (import.meta.env.DEV && coreLegacyAuthEnabled()) {
       const [{ default: App }, { CoreAuthProvider }, { LegacyActivationProvider }] = await Promise.all([
         import("./App"), import("./dev/CoreAuthProvider"), import("./dev/LegacyActivationContext"),
       ]);

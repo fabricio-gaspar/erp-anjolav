@@ -74,6 +74,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const localActivation = env.VITE_DEV_ADMIN_ACTIVATION === "core";
   const localRecovery = env.VITE_DEV_MANUAL_PASSWORD_RESET === "core";
   const legacyCoreBridge = env.VITE_DEV_LEGACY_AUTH === "core";
+  if (env.VITE_DEV_CUSTOMER_WRITE === "core" && !legacyCoreBridge) throw new Error("Cadastro próprio exige ponte de sessão DEV.");
   if ((localActivation || localRecovery || legacyCoreBridge) && (!coreOnly || command !== "serve" || isPreview)) throw new Error("Ativação e recuperação manuais exigem servidor Vite local em DEV.");
   if (coreOnly) {
     let api: URL;

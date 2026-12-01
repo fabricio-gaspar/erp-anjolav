@@ -154,12 +154,13 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, customers, customerDetails = null, pdv = null, production = null, catalog = null, files = null, stock = null, industrialBilling = null, devAttachments = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, files = null, stock = null, industrialBilling = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
   let activeFileReads = 0;
   let activeFileUploads = 0;
+  let activePublicAssetReads = 0;
 
   return http.createServer(async (request, response) => {
     const requestId = randomUUID();
@@ -205,6 +206,12 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
         json(response, 200, { data: { ok: true } }, { "set-cookie": refreshCookie(null, config, 0) });
       } else if (key === "GET /v1/auth/context") {
         json(response, 200, { data: await auth.context(bearer(request)) });
+      } else if (key === "POST /v1/employees/manage") {
+        const accessToken = bearer(request);
+        if (!employees) throw new ApiError(503, "employee_service_unavailable", "Gestão de funcionários indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.hasOwn(payload, "accessToken")) throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
+        json(response, 200, { data: await employees.manage({ ...payload, accessToken }) });
       } else if (key === "POST /v1/admin/activation-links") {
         if (!config.adminActivationEnabled) throw new ApiError(404, "not_found", "Rota não encontrada.");
         const accessToken = bearer(request);
@@ -247,6 +254,14 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
         }
         const handler = isDirectory ? customerDetails.directory : key === "POST /v1/customers/get" ? customerDetails.get : customerDetails.addresses;
         json(response, 200, { data: await handler({ ...payload, accessToken }) });
+      } else if (["POST /v1/customers/save", "POST /v1/customers/address/save", "POST /v1/customers/edit/get", "POST /v1/customers/edit/addresses", "POST /v1/customers/edit/review"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!customerWrites) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const handlers = { "POST /v1/customers/save": customerWrites.saveCustomer,
+          "POST /v1/customers/address/save": customerWrites.saveAddress, "POST /v1/customers/edit/get": customerWrites.getCustomer,
+          "POST /v1/customers/edit/addresses": customerWrites.getAddresses, "POST /v1/customers/edit/review": customerWrites.review };
+        json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
       } else if (["POST /v1/pdv/offline/ready", "POST /v1/pdv/offline/orders/create", "POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
         "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position"].includes(key)) {
         const accessToken = bearer(request);
@@ -309,6 +324,28 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
         const input = { ...payload, accessToken };
         const result = detail ? await catalog.getProduct(input) : services ? await catalog.listServices(input) : await catalog.listProducts(input);
         json(response, 200, { data: result });
+      } else if (request.method === "GET" && /^\/v1\/public-assets\/[0-9a-f]{64}$/.test(url.pathname)) {
+        if (!publicAssets) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        if (url.search || activePublicAssetReads >= 8) throw new ApiError(404, "not_found", "Imagem indisponível.");
+        activePublicAssetReads++;
+        let released = false;
+        const release = () => { if (!released) { released = true; activePublicAssetReads--; } };
+        response.once("finish", release); response.once("close", release);
+        try {
+          const { bytes, mime } = await publicAssets.read(url.pathname.slice("/v1/public-assets/".length));
+          if (!response.writableEnded && !response.destroyed) {
+            response.writeHead(200, { "cache-control": "no-store", "content-type": mime, "content-length": bytes.length,
+              "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff",
+              "cross-origin-resource-policy": "same-origin", "referrer-policy": "no-referrer" });
+            response.end(bytes);
+          } else release();
+        } catch (error) { release(); throw error; }
+      } else if (key === "POST /v1/public-assets/company-logo") {
+        const accessToken = bearer(request);
+        if (!publicAssets) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.keys(payload).length) throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
+        json(response, 200, { data: await publicAssets.companyLogo(accessToken) });
       } else if (["POST /v1/dev-order-attachments/list", "POST /v1/dev-order-attachments/read", "POST /v1/dev-order-attachments/pending", "POST /v1/dev-order-attachments/reserve", "POST /v1/dev-order-attachments/resolve", "POST /v1/dev-order-attachments/upload"].includes(key)) {
         if (!localFileRequest(request, config)) throw new ApiError(404, "not_found", "Rota não encontrada.");
         const accessToken = bearer(request);
@@ -424,7 +461,7 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route.startsWith("POST /v1/dev-order-attachments/") || route === "POST /v1/customers/get" || route === "POST /v1/customers/addresses" || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route.startsWith("POST /v1/dev-order-attachments/") || route.startsWith("POST /v1/customers/") || route.startsWith("POST /v1/employees/") || route.includes("/v1/public-assets/") || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

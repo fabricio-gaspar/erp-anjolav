@@ -61,6 +61,7 @@ interface AuthContextType {
   authenticated: boolean;
   authPhase: "signed_out" | "challenge" | "authenticated" | "invalid";
   restoreSession?: () => Promise<void>;
+  cacheScope?: string;
   session: Session | null;
   user: User | null;
   funcionario: Funcionario | null;
@@ -535,7 +536,7 @@ function CoreLegacyAuthBridge({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={{
     provider: "core", authenticated,
     authPhase: core.state.phase === "challenge" ? "challenge" : authenticated ? "authenticated" : core.state.phase === "authenticated" ? "invalid" : "signed_out",
-    restoreSession: core.refresh,
+    restoreSession: core.refresh, cacheScope: authenticated ? core.state.cacheScope : undefined,
     // Do not synthesize a Supabase User or Session from a core token.
     session: null, user: null, funcionario,
     activeTenant: authenticated ? active[0] : null, tenants: authenticated ? tenants : [],

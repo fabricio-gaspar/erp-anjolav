@@ -1,12 +1,15 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createCoreAuthClient, type AuthContext as CoreContext, type AuthenticationResult } from "@/lib/coreAuthClient";
-import { createCoreCustomerClient, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
+import { createCoreCustomerClient, type CustomerSearchArea, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
 import { createCoreOrderAttachmentsClient, type CoreAttachment } from "@/lib/coreOrderAttachmentsClient";
 import type { OrderAttachmentCategory } from "@/lib/orderAttachmentRules";
-import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreCustomerWriteEnabled } from "./coreDevMode";
+import { createCoreCustomerWriteClient } from "@/lib/coreCustomerWriteClient";
 import { createCorePdvClient } from "@/lib/corePdvClient";
 import { createCoreStockClient } from "@/lib/coreStockClient";
 import { createCoreProductionClient } from "@/lib/coreProductionClient";
+import { createCoreEmployeeClient } from "@/lib/coreEmployeeClient";
+import { createDevPublicAssetClient } from "./corePublicAssets";
 
 type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
 type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string; accountId?: string };
@@ -36,6 +39,9 @@ type CoreAuth = {
   stock: <T>(operation: (client: ReturnType<typeof createCoreStockClient>) => Promise<T>) => Promise<T>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
   production: <T>(operation: (client: ReturnType<typeof createCoreProductionClient>) => Promise<T>) => Promise<T>;
+  customerEditor: <T>(area: CustomerSearchArea, operation: (client: ReturnType<typeof createCoreCustomerWriteClient>, scope: { tenantId: string; area: CustomerSearchArea }) => Promise<T>) => Promise<T>;
+  employee: <T>(operation: (client: ReturnType<typeof createCoreEmployeeClient>) => Promise<T>) => Promise<T>;
+  publicCompanyLogo: (signal?: AbortSignal) => Promise<string | null>;
 };
 
 const AuthContext = createContext<CoreAuth | null>(null);
@@ -68,7 +74,7 @@ function sessionAccountId(accessToken: string): string {
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
-    return { auth, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), production: createCoreProductionClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+    return { auth, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
       files: coreFilesEnabled()
         ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
   });
@@ -239,6 +245,29 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
         throw error;
       }
     },
+    publicCompanyLogo: async signal => {
+      if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Sessão indisponível.");
+      return clients.publicAssets.companyLogo(signal);
+    },
+    customerEditor: async (area, operation) => {
+      const tenantId = state.context?.securityContext.tenantId;
+      if (!coreCustomerWriteEnabled() || !clients.editor || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt || typeof tenantId !== "string") throw new Error("Cadastro próprio indisponível.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.editor, { tenantId, area }); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
+    employee: async operation => {
+      if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.employees); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
     production: async operation => {
       if (!coreProductionEnabled() || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Produção indisponível ou sessão expirada.");
       const token = clients.auth.getAccessToken();
@@ -266,3 +295,5 @@ export function useCoreAuth() {
   if (!value) throw new Error("CoreAuthProvider ausente.");
   return value;
 }
+
+export function useOptionalCoreAuth() { return useContext(AuthContext); }
