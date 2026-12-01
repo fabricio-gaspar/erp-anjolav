@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, type Location } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { AuthShell } from "@/components/auth/AuthShell";
@@ -15,9 +15,11 @@ import CorePdv from "./CorePdv";
 import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
 import CoreChangePassword from "./CoreChangePassword";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled, coreSupplierDirectoryEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
 import CoreStock from "./CoreStock";
+import CoreSupplierDirectory from "./CoreSupplierDirectory";
+import type { SupplierScope } from "@/lib/coreSupplierDirectoryClient";
 import CoreProduction from "./CoreProduction";
 import CoreIndustrialBilling from "./CoreIndustrialBilling";
 import CoreOrderAttachments from "./CoreOrderAttachments";
@@ -133,6 +135,16 @@ function CoreProductionRoute() {
   </>;
 }
 
+function CoreSupplierRoute({ area }: { area: SupplierScope["area"] }) {
+  const auth = useCoreAuth();
+  const { supplierSearch } = auth;
+  const search = useCallback((input: SupplierScope & { term: string; page: number }, signal: AbortSignal) => supplierSearch(input, signal), [supplierSearch]);
+  const tenantId = auth.state.context?.securityContext.tenantId;
+  if (auth.state.phase !== "authenticated") return <Navigate to="/login" replace />;
+  if (typeof tenantId !== "string" || !auth.state.cacheScope) return <main role="alert" className="p-6">Empresa da sessão indisponível.</main>;
+  return <main className="mx-auto max-w-5xl space-y-5 p-5"><Button asChild variant="outline"><Link to="/dev/inicio">Voltar ao início</Link></Button><CoreSupplierDirectory scope={{ tenantId, area }} sessionKey={auth.state.cacheScope} search={search} /></main>;
+}
+
 function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavailable?: boolean }) {
   const auth = useCoreAuth();
   const [error, setError] = useState<string | null>(null);
@@ -146,9 +158,11 @@ function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavail
           {coreCustomerDirectoryEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/clientes`}>Clientes</Link></Button>}
           {coreProductionEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/producao`}>Produção</Link></Button>}
           {coreStockEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/estoque`}>Estoque</Link></Button>}
+          {area === "industrial" && coreSupplierDirectoryEnabled() && <Button asChild variant="outline"><Link to="/industrial/fornecedores">Fornecedores</Link></Button>}
           <Button asChild variant="ghost"><Link to="/pdv/painel">Trocar operação</Link></Button>
         </> : <>
           {pdvAreas.map(operation => <Button key={operation.area} asChild variant="outline"><Link to={getPdvFrontPath(operation.area)}>PDV {operation.label}</Link></Button>)}
+          {coreSupplierDirectoryEnabled() && <Button asChild variant="outline"><Link to="/admin/cadastros/fornecedores">Fornecedores</Link></Button>}
           {coreProductionEnabled() && <Button asChild variant="outline"><Link to="/dev/producao">Produção</Link></Button>}
           {coreIndustrialBillingEnabled() && <Button asChild variant="outline"><Link to="/industrial/faturamento">Faturamento industrial</Link></Button>}
           {coreStockEnabled() && <Button asChild variant="outline"><Link to="/admin/estoque">Estoque Central</Link></Button>}
@@ -194,6 +208,11 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
           <Route path="/caixa" element={<CoreRedirect to="/pdv/painel" />} />
         </>}
         {coreCustomerDirectoryEnabled() && <Route path="/clientes" element={<CoreRedirect to="/pdv/industrial/clientes" />} />}
+        {coreSupplierDirectoryEnabled() && <>
+          <Route path="/admin/cadastros/fornecedores" element={<CoreSupplierRoute area="central" />} />
+          <Route path="/industrial/fornecedores" element={<CoreSupplierRoute area="industrial" />} />
+          <Route path="/fornecedores" element={<CoreRedirect to="/industrial/fornecedores" />} />
+        </>}
         {coreIndustrialBillingEnabled() && <Route path="/industrial/faturamento" element={<CoreIndustrialBilling />} />}
         {coreProductionEnabled() && <>
           <Route path="/dev/producao" element={<CoreProductionRoute />} />

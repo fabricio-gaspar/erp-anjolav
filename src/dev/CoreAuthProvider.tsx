@@ -3,9 +3,10 @@ import { createCoreAuthClient, type AuthContext as CoreContext, type Authenticat
 import { createCoreCustomerClient, type CustomerSearchArea, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
 import { createCoreOrderAttachmentsClient, type CoreAttachment } from "@/lib/coreOrderAttachmentsClient";
 import type { OrderAttachmentCategory } from "@/lib/orderAttachmentRules";
-import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreCustomerWriteEnabled, coreIndustrialBillingEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreCustomerWriteEnabled, coreIndustrialBillingEnabled, coreSupplierDirectoryEnabled } from "./coreDevMode";
 import { createCoreCustomerWriteClient } from "@/lib/coreCustomerWriteClient";
 import { createCorePdvClient } from "@/lib/corePdvClient";
+import { createCoreSupplierDirectoryClient, type SupplierPage, type SupplierScope } from "@/lib/coreSupplierDirectoryClient";
 import { createCoreStockClient } from "@/lib/coreStockClient";
 import { createCoreIndustrialBillingClient } from "@/lib/coreIndustrialBillingClient";
 import { createCoreProductionClient } from "@/lib/coreProductionClient";
@@ -39,6 +40,7 @@ type CoreAuth = {
   pendingOrderAttachment: (tenantId: string, orderId: string, signal?: AbortSignal) => Promise<string | null>;
   reserveOrderAttachment: (tenantId: string, orderId: string, requestId: string, signal?: AbortSignal) => Promise<void>;
   resolveOrderAttachment: (tenantId: string, orderId: string, requestId: string, signal?: AbortSignal) => Promise<"committed" | "cancelled">;
+  supplierSearch: (input: SupplierScope & { term: string; page: number }, signal: AbortSignal) => Promise<SupplierPage>;
   stock: <T>(operation: (client: ReturnType<typeof createCoreStockClient>) => Promise<T>) => Promise<T>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
   industrialBilling: <T>(operation: (client: ReturnType<typeof createCoreIndustrialBillingClient>) => Promise<T>) => Promise<T>;
@@ -54,7 +56,7 @@ const signedOut: State = { phase: "signed_out", context: null, challenge: null }
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
-    return { auth, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), billing: createCoreIndustrialBillingClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+    return { auth, suppliers: coreSupplierDirectoryEnabled() ? createCoreSupplierDirectoryClient(origin, auth) : null, publicAssets: createDevPublicAssetClient(auth), editor: coreCustomerWriteEnabled() ? createCoreCustomerWriteClient(origin, auth) : null, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), employees: createCoreEmployeeClient(origin, auth), production: createCoreProductionClient(origin, auth), billing: createCoreIndustrialBillingClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
       files: coreFilesEnabled()
         ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
   });
@@ -230,6 +232,16 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     pendingOrderAttachment: (tenantId, orderId, signal) => withFiles(signal, files => files.pending(tenantId, orderId, signal)),
     reserveOrderAttachment: (tenantId, orderId, requestId, signal) => withFiles(signal, files => files.reserve(tenantId, orderId, requestId, signal)),
     resolveOrderAttachment: (tenantId, orderId, requestId, signal) => withFiles(signal, files => files.resolve(tenantId, orderId, requestId, signal)),
+    supplierSearch: async (input, signal) => {
+      const tenantId = state.context?.securityContext.tenantId;
+      if (!coreSupplierDirectoryEnabled() || !clients.suppliers || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt || typeof tenantId !== "string" || input.tenantId !== tenantId) throw new Error("Fornecedores indisponíveis ou sessão expirada.");
+      const token = clients.auth.getAccessToken();
+      try { return await clients.suppliers.search(input, signal); }
+      catch (error) {
+        if (!signal.aborted && token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
     stock: async operation => {
       if (!coreStockEnabled() || !clients.stock || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Estoque indisponível ou sessão expirada.");
       const token = clients.auth.getAccessToken();

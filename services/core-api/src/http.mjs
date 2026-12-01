@@ -155,7 +155,7 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, agenda = null, files = null, stock = null, industrialBilling = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, agenda = null, files = null, stock = null, industrialBilling = null, suppliers = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
@@ -310,6 +310,12 @@ export function createApiServer({ auth, customers, customerDetails = null, custo
           "POST /v1/production/stages": production.stages, "POST /v1/production/advance": production.advance,
           "POST /v1/production/position": production.position };
         json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
+      } else if (key === "POST /v1/suppliers/search") {
+        if (!suppliers) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const accessToken = bearer(request);
+        const payload = await body(request, Math.min(config.requestBodyLimitBytes, 4096));
+        if (Object.keys(payload).some(name => !["tenantId", "area", "term", "page"].includes(name))) throw new ApiError(400, "invalid_request", "Parâmetros de fornecedores inválidos.");
+        json(response, 200, { data: await suppliers.search({ ...payload, accessToken }) });
       } else if (["POST /v1/stock/search", "POST /v1/stock/history", "POST /v1/stock/movements"].includes(key)) {
         const accessToken = bearer(request);
         if (!stock) throw new ApiError(503, "stock_unavailable", "Estoque indisponível.");
@@ -471,7 +477,7 @@ export function createApiServer({ auth, customers, customerDetails = null, custo
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route.startsWith("POST /v1/dev-order-attachments/") || route.startsWith("POST /v1/customers/") || route.startsWith("POST /v1/agenda/") || route.startsWith("POST /v1/employees/") || route.includes("/v1/public-assets/") || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route.startsWith("POST /v1/dev-order-attachments/") || route.startsWith("POST /v1/customers/") || route.startsWith("POST /v1/agenda/") || route.startsWith("POST /v1/employees/") || route.includes("/v1/public-assets/") || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route.startsWith("POST /v1/suppliers/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

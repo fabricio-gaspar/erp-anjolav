@@ -22,6 +22,8 @@ https://dev.anjolav.wfdigital.com.br {
 				path /v1/pdv/cash-registers/open /v1/pdv/orders/search /v1/pdv/orders/items /v1/pdv/orders/create
 				path /v1/pdv/orders/receive /v1/pdv/orders/close /v1/pdv/orders/position /v1/pdv/offline/ready /v1/pdv/offline/orders/create
 				path /v1/production/orders /v1/production/items /v1/production/batches /v1/production/stages /v1/production/advance /v1/production/position
+				path /v1/suppliers/search
+				path /v1/agenda/events/list /v1/pdv/payments/list /v1/pdv/customers/credit-summary
 				path /v1/stock/search /v1/stock/history /v1/stock/movements
 				path /v1/industrial-billing/clients /v1/industrial-billing/rolls /v1/industrial-billing/invoices
 			}

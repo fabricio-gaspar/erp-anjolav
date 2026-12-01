@@ -45,6 +45,7 @@ export const coreAdminActivationEnabled = () => import.meta.env.DEV && coreDevEn
 
 export const corePdvEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PDV === "core";
 export const coreCustomerDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_CUSTOMERS === "core";
+export const coreSupplierDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_SUPPLIERS === "core";
 export const coreStockEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_STOCK === "core";
 export const coreDbAttachmentsEnabled = () => coreFilesEnabled() && import.meta.env.VITE_DEV_DB_ATTACHMENTS === "core";
 export const coreProductionEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PRODUCTION === "core";

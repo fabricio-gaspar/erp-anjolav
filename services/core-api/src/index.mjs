@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
+import { createSupplierDirectoryService } from "./supplier-directory-service.mjs";
 import { createStockService } from "./stock-service.mjs";
 import { createIndustrialBillingService } from "./industrial-billing-service.mjs";
 import { createPdvService } from "./pdv-service.mjs";
@@ -28,6 +29,7 @@ const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
 const customerDetails = config.customerDetailsEnabled ? createCustomerDetailService({ authService: auth }) : null;
 const customerWrites = config.customerWriteEnabled ? createCustomerWriteService({ authService: auth }) : null;
+const suppliers = config.supplierDirectoryEnabled ? createSupplierDirectoryService({ authService: auth }) : null;
 const stock = config.stockEnabled ? createStockService({ authService: auth }) : null;
 const industrialBilling = config.industrialBillingEnabled ? createIndustrialBillingService({ authService: auth }) : null;
 const pdv = config.pdvEnabled ? createPdvService({ authService: auth, offlineEnabled: config.pdvOfflineEnabled, financialReadsEnabled: config.pdvFinancialReadsEnabled }) : null;
@@ -47,7 +49,7 @@ const publicAssets = config.publicAssetsEnabled ? createPublicAssetService({ aut
   catalog: await loadPublicAssetCatalog(config.publicAssetsManifest),
   objectStore: await createReadOnlyObjectStore({ directory: config.publicAssetsDirectory, maxObjectBytes: 2*1024*1024 }),
   legacyOrigin: config.publicAssetsLegacyOrigin }) : null;
-const server = createApiServer({ auth, customers, customerDetails, customerWrites, pdv, production, catalog, agenda, files, stock, industrialBilling, devAttachments, employees, publicAssets, config, pool });
+const server = createApiServer({ auth, customers, customerDetails, customerWrites, pdv, production, catalog, agenda, files, stock, industrialBilling, suppliers, devAttachments, employees, publicAssets, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

@@ -130,9 +130,10 @@ try {
     assert.equal((await request("GET", "/dev/anexos")).status, 404);
     const disabled = new Set(["/v1/auth/activate", "/v1/auth/admin-activation/consume", "/v1/admin/activation-links",
       "/v1/auth/password/reset/request", "/v1/auth/password/reset", "/v1/industrial-billing/issue", "/v1/industrial-billing/receive"]);
-    const routes = new Set(Array.from(apiCode.matchAll(/"(GET|POST) (\/v1\/[a-z/-]*[a-z])"/g), match => match[0].slice(1, -1)));
-    routes.add(`GET /v1/public-assets/${"0".repeat(64)}`);
-    assert.ok(routes.size > 40);
+    const supplierOnly = process.env.ANJOLAV_CADDY_SUPPLIER_ONLY === "1";
+    if (supplierOnly) assert.ok(apiCode.includes('"POST /v1/suppliers/search"'));
+    const routes = supplierOnly ? new Set(["POST /v1/suppliers/search"]) : new Set(Array.from(apiCode.matchAll(/"(GET|POST) (\/v1\/[a-z/-]*[a-z])"/g), match => match[0].slice(1, -1)));
+    if (!supplierOnly) { routes.add(`GET /v1/public-assets/${"0".repeat(64)}`); assert.ok(routes.size > 40); }
     for (const route of routes) {
       const [method, url] = route.split(" ");
       const result = await request(method, url, attachmentHeaders);
@@ -159,7 +160,8 @@ try {
     for (const [method, url] of blocked) {
       assert.equal((await request(method, url, html)).status, 404, `${method} ${url}`);
     }
-    console.log(`HTTPS local, build e SPA OK. ${routes.size - disabled.size} rotas chegaram ao socket, ${disabled.size + blocked.length} retornaram 404 no Caddy.`);
+    const disabledCount = [...routes].filter(route => disabled.has(route.split(" ")[1])).length;
+    console.log(`HTTPS local, build e SPA OK. ${routes.size - disabledCount} rotas chegaram ao socket, ${disabledCount + blocked.length} retornaram 404 no Caddy.`);
   });
 
   await writeFile(config, `${globals}${tlsBlock}\n\tlog_skip\n\theader Cache-Control "no-store"\n\trespond 403\n}\n`);
