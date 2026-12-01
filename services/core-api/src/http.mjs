@@ -290,10 +290,11 @@ export function createApiServer({ auth, adminFinanceSettings = null, customers, 
         json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
       } else if (["POST /v1/pdv/offline/ready", "POST /v1/pdv/offline/orders/create", "POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
         "POST /v1/pdv/orders/receive", "POST /v1/pdv/domestic/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position", "POST /v1/pdv/storage-positions", "POST /v1/pdv/storage-occupancy",
-        "POST /v1/pdv/payments/list", "POST /v1/pdv/customers/credit-summary"].includes(key)) {
+        "POST /v1/pdv/payments/list", "POST /v1/pdv/customers/credit-summary", "POST /v1/pdv/capacity"].includes(key)) {
         const accessToken = bearer(request);
         if (!pdv) throw new ApiError(503, "pdv_unavailable", "PDV indisponível.");
         const payload = await body(request, config.requestBodyLimitBytes);
+        if (key === "POST /v1/pdv/capacity" && Object.hasOwn(payload, "accessToken")) throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
         const handlers = {
           "POST /v1/pdv/offline/ready": pdv.offlineReady,
           "POST /v1/pdv/offline/orders/create": pdv.offlineCreate,
@@ -307,6 +308,7 @@ export function createApiServer({ auth, adminFinanceSettings = null, customers, 
           "POST /v1/pdv/orders/position": pdv.position,
           "POST /v1/pdv/storage-positions": pdv.storagePositions,
           "POST /v1/pdv/storage-occupancy": pdv.storageOccupancy,
+          "POST /v1/pdv/capacity": pdv.capacity,
           "POST /v1/pdv/payments/list": pdv.listPayments,
           "POST /v1/pdv/customers/credit-summary": pdv.customerCreditSummary,
         };

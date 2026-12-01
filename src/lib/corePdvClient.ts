@@ -46,6 +46,16 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
   }
   const invalid = () => new CorePdvError("Resposta inválida da API.", null, false);
   return {
+    async capacity(scope: Scope, deliveryDate: string) {
+      const data = await post("/v1/pdv/capacity", { ...scope, deliveryDate });
+      const value = data.capacity;
+      if (data.success !== true || !object(value) || value.area !== scope.area || value.date !== deliveryDate ||
+          typeof value.configured !== "boolean" || !finite(value.reserved) || value.reserved < 0 ||
+          (value.configured ? !finite(value.limit) || value.limit <= 0 || !finite(value.available) || value.available < 0 ||
+            Math.abs(value.available - Math.max(value.limit - value.reserved, 0)) > 0.000001 :
+            value.limit !== null || value.available !== null || value.reserved !== 0)) throw invalid();
+      return value as { area: CustomerSearchArea; date: string; configured: boolean; limit: number | null; reserved: number; available: number | null };
+    },
     async listPayments(scope: Scope, orderId: string) {
       const data = await post("/v1/pdv/payments/list", { ...scope, orderId });
       if (data.success !== true || !Array.isArray(data.payments) || !data.payments.every((p: unknown) =>

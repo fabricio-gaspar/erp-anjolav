@@ -269,7 +269,7 @@ async function createDomestic(client, tenantId, sale) {
   }
 }
 
-export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false, domesticReceiptEnabled = false, positionsEnabled = false }) {
+export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false, domesticReceiptEnabled = false, positionsEnabled = false, capacityReadEnabled = false }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
   async function scoped(input, { modules, tables, readOnly = false }, action) {
     const { tenantId, area } = scope(input);
@@ -723,10 +723,41 @@ export function createPdvService({ authService, offlineEnabled = false, financia
       return { success: true, credit: rows[0].credit };
     });
   }
+  async function capacity(input) {
+    if (!capacityReadEnabled) throw unavailable();
+    keys(input, ["accessToken", "tenantId", "area", "deliveryDate"]);
+    const deliveryDate = date(input.deliveryDate);
+    return scoped(input, { modules: ["caixa"], tables: ["public.pdv_capacidade_configuracoes", "public.pdv_capacidades_diarias", "public.ordens_servico", "public.itens_ordem_servico", "public.clientes", "public.funcionarios"], readOnly: true }, async ({ client, account, tenantId, area }) => {
+      const { rows: [guard] } = await client.query(`select p.prosecdef and r.rolname='anjolav_capacity_reader'
+        and not (r.rolcanlogin or r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb or r.rolreplication)
+        and not exists (select 1 from pg_auth_members m where m.roleid=r.oid or m.member=r.oid)
+        and not exists (select 1 from pg_class c where c.relowner=r.oid)
+        and not exists (select 1 from pg_proc other where other.proowner=r.oid and other.oid<>p.oid)
+        and not exists (select 1 from pg_namespace n where n.nspname in ('private','public','auth') and has_schema_privilege(r.oid,n.oid,'CREATE'))
+        and md5(pg_get_functiondef(p.oid))=$1
+        and has_function_privilege(current_user,p.oid,'EXECUTE')
+        and not exists (select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+          where a.privilege_type='EXECUTE' and a.grantee not in (p.proowner,current_user::regrole::oid))
+        and (select count(*)=1 from public.funcionarios f where f.tenant_id=$2::uuid and f.user_id=$3::uuid and f.ativo) as safe
+        from pg_proc p join pg_roles r on r.oid=p.proowner
+        where p.oid=to_regprocedure('private.pdv_capacity_snapshot(uuid,text,date)')`,
+      ["b2a1500ab01eb29ad34d224aba39ae7", tenantId, account.id]);
+      if (guard?.safe !== true) throw unavailable();
+      const { rows } = await client.query(`select private.pdv_capacity_snapshot($1::uuid,$2::text,$3::date) as capacity`, [tenantId, area, deliveryDate]);
+      const result = rows[0]?.capacity;
+      if (rows.length !== 1 || !object(result) || result.area !== area || result.date !== deliveryDate ||
+          typeof result.configured !== "boolean" || typeof result.reserved !== "number" || !Number.isFinite(result.reserved) || result.reserved < 0 ||
+          (result.configured ? typeof result.limit !== "number" || !Number.isFinite(result.limit) || result.limit <= 0 ||
+            typeof result.available !== "number" || !Number.isFinite(result.available) || result.available < 0 ||
+            Math.abs(result.available - Math.max(result.limit - result.reserved, 0)) > 0.000001 :
+            result.limit !== null || result.available !== null || result.reserved !== 0)) throw unavailable();
+      return { success: true, capacity: result };
+    });
+  }
   async function offlineCreate(input) {
     if (!object(input)) throw failure();
     const { expectedActorId, ...sale } = input;
     return create(sale, true, id(expectedActorId));
   }
-  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, receiveDomestic, close, position, storagePositions, storageOccupancy, listPayments, customerCreditSummary });
+  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, receiveDomestic, close, position, storagePositions, storageOccupancy, listPayments, customerCreditSummary, capacity });
 }
