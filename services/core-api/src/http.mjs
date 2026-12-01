@@ -154,11 +154,12 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, customers, customerDetails = null, pdv = null, production = null, catalog = null, files = null, stock = null, industrialBilling = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, customerDetails = null, pdv = null, production = null, catalog = null, files = null, stock = null, industrialBilling = null, devAttachments = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
   let activeFileReads = 0;
+  let activeFileUploads = 0;
 
   return http.createServer(async (request, response) => {
     const requestId = randomUUID();
@@ -306,6 +307,33 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
         const input = { ...payload, accessToken };
         const result = detail ? await catalog.getProduct(input) : services ? await catalog.listServices(input) : await catalog.listProducts(input);
         json(response, 200, { data: result });
+      } else if (["POST /v1/dev-order-attachments/list", "POST /v1/dev-order-attachments/read", "POST /v1/dev-order-attachments/upload"].includes(key)) {
+        if (!localFileRequest(request, config)) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const accessToken = bearer(request);
+        if (!devAttachments) throw new ApiError(503, "files_unavailable", "Anexos indisponíveis.");
+        const isUpload = key.endsWith("/upload");
+        if (activeFileReads >= 4 || (isUpload && activeFileUploads >= 1)) throw new ApiError(429, "too_many_file_reads", "Tente novamente mais tarde.");
+        activeFileReads++;
+        if (isUpload) activeFileUploads++;
+        try {
+          // Authenticate before accepting a large upload, then reauthenticate
+          // in the transaction that actually performs the operation.
+          await auth.authenticate(accessToken, async () => true, { readOnly: true });
+          const payload = await body(request, isUpload ? 11_200_000 : config.requestBodyLimitBytes);
+          const args = { ...payload, accessToken };
+          if (key.endsWith("/list")) json(response, 200, { data: await devAttachments.list(args) });
+          else if (key.endsWith("/upload")) json(response, 200, { data: await devAttachments.upload(args) });
+          else {
+            const data = await devAttachments.read(args);
+            if (!response.writableEnded && !response.destroyed) {
+              response.writeHead(200, { "cache-control": "no-store, private", "content-type": "application/octet-stream",
+                "content-disposition": "attachment", "content-length": data.length,
+                "content-security-policy": "sandbox; default-src 'none'", "cross-origin-resource-policy": "same-origin",
+                "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-frame-options": "DENY" });
+              response.end(data);
+            }
+          }
+        } finally { activeFileReads--; if (isUpload) activeFileUploads--; }
       } else if (key === "POST /v1/order-attachments/list") {
         if (!localFileRequest(request, config)) throw new ApiError(404, "not_found", "Rota não encontrada.");
         const accessToken = bearer(request);
@@ -391,7 +419,7 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route === "POST /v1/customers/get" || route === "POST /v1/customers/addresses" || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route.startsWith("POST /v1/dev-order-attachments/") || route === "POST /v1/customers/get" || route === "POST /v1/customers/addresses" || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

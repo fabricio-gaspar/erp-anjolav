@@ -33,7 +33,7 @@ function Directory({ area, employeeId, tenantId, scope }: { area: CustomerSearch
       <div className="flex flex-wrap gap-2">
         <Button asChild variant={area === "residencial" ? "default" : "outline"}><Link to="/pdv/domestico/clientes">Doméstico</Link></Button>
         <Button asChild variant={area === "industrial" ? "default" : "outline"}><Link to="/pdv/industrial/clientes">Industrial</Link></Button>
-        {coreFilesEnabled() && <Button asChild variant="outline"><Link to="/pdv/ordens/anexos">Anexos de pedido</Link></Button>}
+        {coreFilesEnabled() && <Button asChild variant="outline"><Link to="/dev/anexos">Anexos de pedido</Link></Button>}
         <Button variant="outline" disabled={auth.busy} onClick={async () => { try { await auth.logout(); } catch { setError("Não foi possível confirmar o encerramento da sessão."); } }}>Sair</Button>
       </div>
     </header>

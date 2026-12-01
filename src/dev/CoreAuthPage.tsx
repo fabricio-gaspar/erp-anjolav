@@ -107,8 +107,6 @@ function SessionPanel({ selectedMode }: { selectedMode: boolean }) {
         <nav aria-label="Opções de acesso" className="flex flex-wrap gap-3 text-sm text-sky-800">
           {mode !== "login" && <button type="button" className="underline" disabled={auth.busy} onClick={() => changeMode("login")}>Entrar</button>}
           {mode !== "activate" && <button type="button" className="underline" disabled={auth.busy} onClick={() => changeMode("activate")}>Ativar conta</button>}
-          {mode !== "request-reset" && <button type="button" className="underline" disabled={auth.busy} onClick={() => changeMode("request-reset")}>Solicitar recuperação</button>}
-          {mode !== "reset" && <button type="button" className="underline" disabled={auth.busy} onClick={() => changeMode("reset")}>Usar token de recuperação</button>}
         </nav>
       </section>}
       {auth.state.phase === "challenge" && <section className="space-y-4 rounded border p-5">

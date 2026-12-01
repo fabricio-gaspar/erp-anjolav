@@ -12,6 +12,7 @@ import { createCustomerDetailService } from "./customer-detail-service.mjs";
 import { createCustomerService } from "./customer-service.mjs";
 import { createCatalogService } from "./catalog-service.mjs";
 import { createFileService } from "./file-service.mjs";
+import { createDevAttachmentService } from "./dev-attachment-service.mjs";
 import { createReadOnlyObjectStore } from "./object-store.mjs";
 import { loadPrivateFileCatalog } from "./private-file-catalog.mjs";
 import { createPool } from "./database.mjs";
@@ -34,7 +35,8 @@ const files = config.privateFilesEnabled
       directory: config.privateFilesDirectory, maxObjectBytes: 8 * 1024 * 1024,
     }) })
   : null;
-const server = createApiServer({ auth, customers, customerDetails, pdv, production, catalog, files, stock, industrialBilling, config, pool });
+const devAttachments = config.devDbAttachmentsEnabled ? createDevAttachmentService({ authService: auth }) : null;
+const server = createApiServer({ auth, customers, customerDetails, pdv, production, catalog, files, stock, industrialBilling, devAttachments, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

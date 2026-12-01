@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router-dom";
 import { Paperclip } from "lucide-react";
-import { OrderAttachmentList, type OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
+import { OrderAttachmentList } from "@/components/ordens/OrderAttachmentList";
+import type { CoreAttachment } from "@/lib/coreOrderAttachmentsClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,14 +36,14 @@ function Attachments({ tenantId, scope }: { tenantId: string; scope: string }) {
     setMessage(null);
     if (value === orderId) void attachments.refetch(); else setOrderId(value);
   }
-  async function open(attachment: OrderAttachmentListItem) {
+  async function open(attachment: CoreAttachment) {
     if (download.current) return;
     const controller = new AbortController();
     download.current = controller;
     setOpening(attachment.id);
     setMessage(null);
     try {
-      const blob = await auth.readOrderAttachment(attachment.object_path, tenantId, controller.signal);
+      const blob = await auth.readOrderAttachment(attachment, tenantId, controller.signal);
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       urls.current.add(url);
@@ -69,7 +70,7 @@ function Attachments({ tenantId, scope }: { tenantId: string; scope: string }) {
     {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
     {orderId && <Card><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Paperclip className="h-4 w-4" />Anexos</CardTitle></CardHeader>
       <CardContent><OrderAttachmentList items={attachments.data} loading={attachments.isLoading || attachments.isFetching} error={attachments.error}
-        onRetry={() => void attachments.refetch()} onOpen={item => void open(item)} openingAttachmentId={opening} readOnly /></CardContent></Card>}
+        onRetry={() => void attachments.refetch()} onOpen={item => { const selected = attachments.data?.find(row => row === item); if (selected) void open(selected); }} openingAttachmentId={opening} readOnly /></CardContent></Card>}
   </main>;
 }
 

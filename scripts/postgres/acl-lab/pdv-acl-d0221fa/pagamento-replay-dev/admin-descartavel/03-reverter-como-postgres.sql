@@ -156,11 +156,97 @@ BEGIN
 END $preflight$;
 CREATE TEMP TABLE original_function ON COMMIT DROP AS SELECT oid,proowner,proacl,proconfig,prosecdef
  FROM pg_proc WHERE oid=to_regprocedure('public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)');
+DO $batch_preflight$
+DECLARE p record; single_owner oid;
+BEGIN
+ SELECT q.oid,q.proowner,q.proacl,q.proconfig,q.prosecdef,md5(pg_get_functiondef(q.oid)) AS digest
+  INTO p FROM pg_proc q WHERE q.oid=to_regprocedure('public.registrar_pagamentos_pdv_lote(uuid,uuid,text,jsonb,text,uuid)');
+ SELECT proowner INTO single_owner FROM pg_proc WHERE oid=to_regprocedure('public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)');
+ IF p.oid IS NULL OR p.prosecdef IS DISTINCT FROM true OR p.digest IS DISTINCT FROM 'ef948cc1e37dd252e0ddaee19926da95'
+  OR p.proowner IS DISTINCT FROM single_owner THEN
+  RAISE EXCEPTION 'Lote divergente ou owners das funções de pagamento diferentes'; END IF;
+ -- O owner comum já foi validado pelo preflight da função individual.
+ IF EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee<>p.proowner)
+ THEN RAISE EXCEPTION 'Lote exposto: EXECUTE deve permanecer somente no owner'; END IF;
+END $batch_preflight$;
+CREATE TEMP TABLE original_batch ON COMMIT DROP AS SELECT oid,proowner,proacl,proconfig,prosecdef
+ FROM pg_proc WHERE oid=to_regprocedure('public.registrar_pagamentos_pdv_lote(uuid,uuid,text,jsonb,text,uuid)');
 DO $rollback_guard$
 BEGIN
  IF current_setting('anjolav.replay_admin_rollback',true) IS DISTINCT FROM 'REPLAY_ANTIGO_INSEGURO_CONTINUARA_SEM_EXECUTE'
  THEN RAISE EXCEPTION 'Reversão exige marcador específico e bloqueio de todos os chamadores'; END IF;
 END $rollback_guard$;
+DO $install$
+BEGIN
+ EXECUTE $funcao_dev$
+CREATE OR REPLACE FUNCTION public.registrar_pagamentos_pdv_lote(_ordem_servico_id uuid, _caixa_id uuid, _momento text, _pagamentos jsonb, _idempotency_key text, _criado_por uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+DECLARE
+  v_order public.ordens_servico%ROWTYPE;
+  v_payment jsonb;
+  v_result jsonb;
+  v_results jsonb := '[]'::jsonb;
+  v_fingerprint text;
+  v_existing record;
+  v_index integer := 0;
+  v_first_id uuid;
+BEGIN
+  IF _idempotency_key IS NULL OR _idempotency_key !~ '^[A-Za-z0-9:._-]{8,180}$' THEN
+    RAISE EXCEPTION 'Chave de idempotência inválida';
+  END IF;
+  IF _pagamentos IS NULL OR jsonb_typeof(_pagamentos) <> 'array'
+     OR jsonb_array_length(_pagamentos) NOT BETWEEN 2 AND 4 THEN
+    RAISE EXCEPTION 'Informe entre duas e quatro formas de pagamento';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(_idempotency_key, 0));
+  SELECT * INTO v_order FROM public.ordens_servico
+  WHERE id = _ordem_servico_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'ROL não encontrado'; END IF;
+  v_fingerprint := md5(jsonb_build_array(
+    _ordem_servico_id, _caixa_id, _momento, _pagamentos, _criado_por
+  )::text);
+  SELECT p.metadata->>'batch_hash' AS batch_hash, p.caixa_id, p.criado_por
+    INTO v_existing
+  FROM public.pdv_pagamentos p
+  WHERE p.tenant_id = v_order.tenant_id
+    AND p.idempotency_key = _idempotency_key || ':part:0';
+  IF FOUND AND (v_existing.batch_hash IS DISTINCT FROM v_fingerprint
+      OR v_existing.caixa_id IS DISTINCT FROM _caixa_id
+      OR v_existing.criado_por IS DISTINCT FROM _criado_por) THEN
+    RAISE EXCEPTION 'Esta chave já pertence a outro recebimento';
+  END IF;
+
+  FOR v_payment IN SELECT value FROM jsonb_array_elements(_pagamentos) LOOP
+    IF jsonb_typeof(v_payment) <> 'object' THEN
+      RAISE EXCEPTION 'Forma de pagamento inválida';
+    END IF;
+    v_result := public.registrar_pagamento_pdv(
+      _ordem_servico_id, _caixa_id, upper(v_payment->>'metodo'),
+      (v_payment->>'valor')::numeric,
+      nullif(v_payment->>'valor_recebido','')::numeric,
+      coalesce((v_payment->>'parcelas')::integer, 1),
+      v_payment->>'bandeira', v_payment->>'nsu',
+      v_payment->>'codigo_autorizacao', _momento,
+      _idempotency_key || ':part:' || v_index, _criado_por
+    );
+    v_results := v_results || jsonb_build_array(v_result);
+    IF v_index = 0 THEN v_first_id := (v_result->>'paymentId')::uuid; END IF;
+    v_index := v_index + 1;
+  END LOOP;
+  UPDATE public.pdv_pagamentos
+  SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object(
+    'batch_hash', v_fingerprint, 'batch_count', v_index
+  )
+  WHERE id = v_first_id AND tenant_id = v_order.tenant_id;
+  RETURN jsonb_build_object('payments', v_results, 'summary', v_result);
+END;
+$function$
+$funcao_dev$;
+END $install$;
 DO $install$
 BEGIN
  EXECUTE $funcao_dev$
@@ -290,6 +376,13 @@ END;
 $function$
 $funcao_dev$;
 END $install$;
+DO $batch_postflight$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN original_batch o ON o.oid=p.oid
+  WHERE p.proowner=o.proowner AND p.proacl IS NOT DISTINCT FROM o.proacl AND p.proconfig IS NOT DISTINCT FROM o.proconfig
+   AND p.prosecdef=o.prosecdef AND md5(pg_get_functiondef(p.oid))='aa9b77fad20000a0486579c70695c1a9') THEN
+  RAISE EXCEPTION 'Lote: corpo, OID, owner, ACL ou configuração divergente'; END IF;
+END $batch_postflight$;
 DO $postflight$
 BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN original_function o ON o.oid=p.oid

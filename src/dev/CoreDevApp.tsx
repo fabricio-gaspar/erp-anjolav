@@ -3,7 +3,6 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { LoginForm } from "@/components/auth/LoginForm";
-import { ForgotPasswordForm } from "@/components/auth/ForgotPasswordForm";
 import { MfaCodeInput } from "@/components/auth/MfaCodeInput";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,7 +10,10 @@ import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAdminActivationEnabled, coreDevOrigin, coreFilesEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreDevOrigin, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
+import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
+import CoreStock from "./CoreStock";
+import CoreProduction from "./CoreProduction";
 import CoreOrderAttachments from "./CoreOrderAttachments";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
 import type { ActivationSecret } from "./adminActivationFragment";
@@ -71,7 +73,7 @@ function CoreEntry() {
   const auth = useCoreAuth();
   if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
   if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  return <Navigate to={import.meta.env.VITE_DEV_PDV === "core" ? "/pdv/dev" : coreFilesEnabled() ? "/dev/anexos" : "/pdv/clientes/busca"} replace />;
+  return <Navigate to={import.meta.env.VITE_DEV_PDV === "core" ? "/pdv/dev" : coreStockEnabled() ? "/residencial/estoque" : coreFilesEnabled() ? "/dev/anexos" : "/pdv/clientes/busca"} replace />;
 }
 
 function CoreProtectedRoute() {
@@ -79,12 +81,14 @@ function CoreProtectedRoute() {
   const [error, setError] = useState<string | null>(null);
   if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
   if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  return <AuthShell badge="Acesso DEV" title="Acesso operacional indisponível" subtitle="Sua autenticação foi confirmada, mas os módulos do ERP ainda não foram migrados para esta sessão.">
+  return <AuthShell badge="Acesso DEV" title="Acesso operacional" subtitle="Escolha uma das opções disponíveis para esta sessão.">
     <div className="space-y-4">
       <Alert><AlertTitle>Área ainda não migrada</AlertTitle><AlertDescription>As demais permissões, dados e operações desta área ainda dependem do Supabase. O acesso permanece bloqueado neste modo.</AlertDescription></Alert>
       <Button asChild variant="outline" className="w-full"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/domestico/clientes">Consultar clientes</Link></Button>}
       {import.meta.env.VITE_DEV_PDV === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/dev">Abrir PDV DEV</Link></Button>}
+      {coreStockEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/residencial/estoque">Abrir estoque</Link></Button>}
+      {coreProductionEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/producao">Abrir produção DEV</Link></Button>}
       {coreFilesEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
@@ -93,14 +97,6 @@ function CoreProtectedRoute() {
       }}>Sair</Button>
     </div>
   </AuthShell>;
-}
-
-function CoreForgotPassword() {
-  const auth = useCoreAuth();
-  return <ForgotPasswordForm coreMode resetPassword={async (login) => {
-    try { await auth.requestPasswordReset(login); return { error: null }; }
-    catch (error) { return { error: error instanceof Error ? error : new Error("Serviço indisponível.") }; }
-  }} />;
 }
 
 export default function CoreDevApp({ activationSecret }: { activationSecret: ActivationSecret | null }) {
@@ -114,12 +110,20 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
       {coreAdminActivationEnabled() && <Route path="/ativacao-admin" element={<CoreAdminActivationConsume secret={activationSecret} />} />}
       {coreAdminActivationEnabled() && <Route path="/admin/ativacoes" element={<CoreAdminActivationIssue />} />}
       <Route path="/forgot-password" element={<CoreForgotPassword />} />
+      {coreManualRecoveryEnabled() && <Route path="/reset-password" element={<CorePasswordRecovery />} />}
       <Route path="/" element={<CoreEntry />} />
+      <Route path="/dev/inicio" element={<CoreProtectedRoute />} />
       <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
       {coreFilesEnabled() && <Route path="/dev/anexos" element={<CoreOrderAttachments />} />}
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/domestico/clientes" element={<CoreCustomerDirectory area="residencial" />} />}
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/industrial/clientes" element={<CoreCustomerDirectory area="industrial" />} />}
       {import.meta.env.VITE_DEV_PDV === "core" && <Route path="/pdv/dev" element={<CorePdv />} />}
+      {coreProductionEnabled() && <Route path="/dev/producao" element={<CoreProduction />} />}
+      {coreStockEnabled() && <Route path="/residencial/estoque" element={<CoreStock initialArea="residencial" />} />}
+      {coreStockEnabled() && <Route path="/industrial/estoque" element={<CoreStock initialArea="industrial" />} />}
+      {coreStockEnabled() && <Route path="/admin/estoque" element={<CoreStock initialArea="central" />} />}
+      {coreStockEnabled() && <Route path="/pdv/domestico/estoque" element={<CoreStock initialArea="residencial" />} />}
+      {coreStockEnabled() && <Route path="/pdv/industrial/estoque" element={<CoreStock initialArea="industrial" />} />}
       <Route path="*" element={<CoreProtectedRoute />} />
     </Routes></BrowserRouter></CoreAuthProvider>;
   } catch (error) {

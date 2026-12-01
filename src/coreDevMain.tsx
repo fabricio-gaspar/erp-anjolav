@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { captureAdminActivationFragment } from "./dev/adminActivationFragment";
+import { rejectRecoveryUrlSecret } from "./dev/recoveryUrlGuard";
 import { createRoot } from "react-dom/client";
 import { coreDevEnabled, coreDevOrigin, coreFilesEnabled } from "./dev/coreDevMode";
 import "./index.css";
@@ -8,6 +9,7 @@ import "./styles/consulta-rol.css";
 import "./styles/responsive-system.css";
 import "./styles/admin-panel.css";
 
+const unsafeRecoveryUrl = rejectRecoveryUrlSecret();
 const activationCapture = captureAdminActivationFragment();
 
 const element = document.getElementById("root");
@@ -16,6 +18,7 @@ const root = createRoot(element);
 
 async function start() {
   try {
+    if (unsafeRecoveryUrl) throw new Error("Link de recuperação inseguro recusado. Solicite orientação ao administrador.");
     if (activationCapture?.blocked) throw new Error("Ativação indisponível neste ambiente.");
     if (!coreDevEnabled()) throw new Error("Autenticação própria indisponível neste ambiente.");
     coreDevOrigin();

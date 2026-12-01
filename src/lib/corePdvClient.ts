@@ -68,9 +68,14 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
       if (!object(result.order) || !uuid(result.order.id)) throw new CorePdvError("Resposta de lançamento inválida; consulte o ROL.", null, true);
       return result;
     },
-    async receive(scope: Scope, input: { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment; idempotencyKey: string }) {
+    async receive(scope: Scope, input: { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment | PdvManualPayment[]; idempotencyKey: string }) {
       const result = await post("/v1/pdv/orders/receive", { ...scope, ...input }, true);
-      if (!uuid(result.paymentId)) throw new CorePdvError("Resposta de pagamento inválida; confira o ROL e o caixa.", null, true);
+      if (Array.isArray(input.payment)) {
+        if (!Array.isArray(result.payments) || result.payments.length !== input.payment.length ||
+            !result.payments.every((entry: unknown) => object(entry) && uuid(entry.paymentId)) ||
+            new Set(result.payments.map((entry: { paymentId: string }) => entry.paymentId)).size !== input.payment.length ||
+            !object(result.summary)) throw new CorePdvError("Resposta de pagamento inválida; confira o ROL e o caixa.", null, true);
+      } else if (!uuid(result.paymentId)) throw new CorePdvError("Resposta de pagamento inválida; confira o ROL e o caixa.", null, true);
       return result;
     },
     async close(scope: Scope, orderId: string) {

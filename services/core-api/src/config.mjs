@@ -87,6 +87,8 @@ export function loadConfig(environment = process.env) {
 
   // Optional and explicitly restricted to non-production environments.
   const privateFilesEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_ENABLED, false, "ANJOLAV_PRIVATE_FILES_ENABLED");
+  const devDbAttachmentsEnabled = boolean(environment.ANJOLAV_DEV_DB_ATTACHMENTS_ENABLED, false, "ANJOLAV_DEV_DB_ATTACHMENTS_ENABLED");
+  if (devDbAttachmentsEnabled && (!privateFilesEnabled || appEnvironment !== "development")) fail("Anexos PostgreSQL exigem arquivos DEV habilitados.");
   const privateFilesHttpsProxyEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_ENABLED, false, "ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_ENABLED");
   const privateFilesHttpsProxyRequired = boolean(environment.ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_REQUIRED, false, "ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_REQUIRED");
   if (privateFilesHttpsProxyRequired && !privateFilesHttpsProxyEnabled) fail("O override HTTPS de anexos exige opt-in explícito.");
@@ -174,6 +176,7 @@ export function loadConfig(environment = process.env) {
     privateFilesManifest,
     privateFilesEnabled,
     privateFilesHttpsProxyEnabled,
+    devDbAttachmentsEnabled,
     port: integer(environment.PORT, 8080, { min: 1, max: 65_535, name: "PORT" }),
     refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),
     requestBodyLimitBytes: integer(environment.REQUEST_BODY_LIMIT_BYTES, 65_536, { min: 1_024, max: 1_048_576, name: "REQUEST_BODY_LIMIT_BYTES" }),

@@ -42,3 +42,11 @@ export function coreDevOrigin(): string {
 // This flow is available only in an explicitly opted-in, direct local Vite server.
 export const coreAdminActivationEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
   import.meta.env.VITE_DEV_ADMIN_ACTIVATION === "core" && localFilesOriginAllowed();
+
+// A stock client can only exist inside the opted-in core-only DEV entry.
+export const coreStockEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_STOCK === "core";
+export const coreDbAttachmentsEnabled = () => coreFilesEnabled() && import.meta.env.VITE_DEV_DB_ATTACHMENTS === "core";
+export const coreProductionEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PRODUCTION === "core";
+
+export const coreManualRecoveryEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
+  import.meta.env.VITE_DEV_MANUAL_PASSWORD_RESET === "core" && localFilesOriginAllowed();

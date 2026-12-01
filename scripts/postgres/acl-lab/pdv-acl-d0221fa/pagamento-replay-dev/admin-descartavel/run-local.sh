@@ -5,11 +5,11 @@ set -euo pipefail
 umask 077
 
 if [ "$#" -ne 7 ]; then
-  echo 'Uso: run-local.sh inventory|apply|rollback PG17_BIN ROLES_LIST ROLES_SHA256 SCHEMA_CUSTOM SCHEMA_SHA256 OUTPUT_DIR' >&2
+  echo 'Uso: run-local.sh inventory|permissions|apply|rollback|actor-apply|actor-rollback PG17_BIN ROLES_LIST ROLES_SHA256 SCHEMA_CUSTOM SCHEMA_SHA256 OUTPUT_DIR' >&2
   exit 2
 fi
 mode=$1; pg_bin=$2; roles_file=$3; roles_sha=$4; archive=$5; archive_sha=$6; output_dir=$7
-case "$mode" in inventory|apply|rollback) ;; *) echo 'Modo inválido' >&2; exit 2;; esac
+case "$mode" in inventory|permissions|apply|rollback|actor-apply|actor-rollback) ;; *) echo 'Modo inválido' >&2; exit 2;; esac
 case "$pg_bin:$roles_file:$archive" in /*:/*:/*) ;; *) echo 'Binários e arquivos devem ter caminhos absolutos' >&2; exit 2;; esac
 case "$roles_sha$archive_sha" in *[!0-9a-f]*|'') echo 'Hashes devem ser hexadecimais minúsculos' >&2; exit 2;; esac
 [ "${#roles_sha}" -eq 64 ] && [ "${#archive_sha}" -eq 64 ] || { echo 'SHA-256 inválido' >&2; exit 2; }
@@ -53,7 +53,7 @@ fi
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 # A reviewed manifest is treated only as data; it cannot execute psql or SQL.
 audit_params=()
-if [ "$mode" != inventory ]; then
+if [ "$mode" != inventory ] && [ "$mode" != permissions ]; then
   manifest="$script_dir/01-manifesto-auditoria.txt"
   [ -f "$manifest" ] || { echo 'Manifesto de auditoria ausente' >&2; exit 2; }
   seen=' '; count=0
@@ -136,14 +136,17 @@ sysid=$(env -i "$pg_bin/psql" -X -A -t -h "$lab_root/socket" -p 55432 -U postgre
 [[ "$sysid" =~ ^[0-9]+$ ]] || { echo 'Identificador do cluster inválido' >&2; exit 2; }
 case "$mode" in
  inventory) sql="$script_dir/00-inventario.sql"; out="$output_real/anjolav-replay-inventario-$nonce.txt";;
+ permissions) sql="$script_dir/06-matriz-permissoes.sql"; out="$output_real/anjolav-permissoes-$nonce.txt";;
  apply) sql="$script_dir/02-aplicar-como-postgres.sql"; out="$output_real/anjolav-replay-aplicacao-$nonce.txt";;
  rollback) sql="$script_dir/03-reverter-como-postgres.sql"; out="$output_real/anjolav-replay-reversao-$nonce.txt";;
+ actor-apply) sql="$script_dir/04-ator-conceder.sql"; out="$output_real/anjolav-ator-aplicacao-$nonce.txt";;
+ actor-rollback) sql="$script_dir/05-ator-reverter.sql"; out="$output_real/anjolav-ator-reversao-$nonce.txt";;
 esac
 if [ "$mode" = rollback ]; then
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" "${audit_params[@]}" \
    -c "SET anjolav.replay_admin_rollback='REPLAY_ANTIGO_INSEGURO_CONTINUARA_SEM_EXECUTE'" -f "$sql" -o "$out"
-elif [ "$mode" = inventory ]; then
+elif [ "$mode" = inventory ] || [ "$mode" = permissions ]; then
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$sql" -o "$out"
 else

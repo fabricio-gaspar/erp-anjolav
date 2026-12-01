@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createCoreAuthClient, type AuthContext as CoreContext, type AuthenticationResult } from "@/lib/coreAuthClient";
 import { createCoreCustomerClient, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
-import { createCoreOrderAttachmentsClient } from "@/lib/coreOrderAttachmentsClient";
-import type { OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
-import { coreAdminActivationEnabled, coreFilesEnabled } from "./coreDevMode";
+import { createCoreOrderAttachmentsClient, type CoreAttachment } from "@/lib/coreOrderAttachmentsClient";
+import type { OrderAttachmentCategory } from "@/lib/orderAttachmentRules";
+import { coreAdminActivationEnabled, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
 import { createCorePdvClient } from "@/lib/corePdvClient";
+import { createCoreStockClient } from "@/lib/coreStockClient";
+import { createCoreProductionClient } from "@/lib/coreProductionClient";
 
 type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
 type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string };
@@ -25,9 +27,12 @@ type CoreAuth = {
   logout: () => Promise<void>;
   search: (input: CustomerSearchInput, signal?: AbortSignal) => Promise<CustomerSearchResult>;
   directory: (input: CustomerSearchInput, signal?: AbortSignal) => Promise<CustomerSearchResult>;
-  listOrderAttachments: (orderId: string, tenantId: string, signal?: AbortSignal) => Promise<OrderAttachmentListItem[]>;
-  readOrderAttachment: (path: string, tenantId: string, signal?: AbortSignal) => Promise<Blob>;
+  listOrderAttachments: (orderId: string, tenantId: string, signal?: AbortSignal) => Promise<CoreAttachment[]>;
+  readOrderAttachment: (attachment: CoreAttachment, tenantId: string, signal?: AbortSignal) => Promise<Blob>;
+  uploadOrderAttachment: (input: { tenantId: string; orderId: string; requestId: string; category: OrderAttachmentCategory; description: string; file: File }, signal?: AbortSignal) => Promise<unknown>;
+  stock: <T>(operation: (client: ReturnType<typeof createCoreStockClient>) => Promise<T>) => Promise<T>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
+  production: <T>(operation: (client: ReturnType<typeof createCoreProductionClient>) => Promise<T>) => Promise<T>;
 };
 
 const AuthContext = createContext<CoreAuth | null>(null);
@@ -51,7 +56,7 @@ function sessionExpiry(accessToken: string, expiresIn: number): number {
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
-    return { auth, pdv: createCorePdvClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+    return { auth, stock: coreStockEnabled() ? createCoreStockClient(origin, auth) : null, pdv: createCorePdvClient(origin, auth), production: createCoreProductionClient(origin, auth), customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
       files: coreFilesEnabled()
         ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
   });
@@ -160,10 +165,13 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
         throw error;
       }
     }),
-    requestPasswordReset: (login) => exclusive(async () => {
-      await clients.auth.requestPasswordReset(login);
+    requestPasswordReset: () => exclusive(async () => {
+      throw new Error("Solicitação de recuperação indisponível neste ambiente.");
     }),
     resetPassword: (token, password) => exclusive(async () => {
+      if (!coreManualRecoveryEnabled() || state.phase !== "signed_out" || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+        throw new Error("Recuperação indisponível nesta sessão.");
+      }
       reset();
       accept(await clients.auth.resetPassword(token, password));
     }),
@@ -205,7 +213,26 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     search: (input, signal) => searchCustomers(input, signal),
     directory: (input, signal) => searchCustomers(input, signal, true),
     listOrderAttachments: (orderId, tenantId, signal) => withFiles(signal, files => files.list(orderId, tenantId, signal)),
-    readOrderAttachment: (path, tenantId, signal) => withFiles(signal, files => files.read(path, tenantId, signal)),
+    readOrderAttachment: (attachment, tenantId, signal) => withFiles(signal, files => files.read(attachment, tenantId, signal)),
+    uploadOrderAttachment: (input, signal) => withFiles(signal, files => files.upload(input, signal)),
+    stock: async operation => {
+      if (!coreStockEnabled() || !clients.stock || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Estoque indisponível ou sessão expirada.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.stock); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
+    production: async operation => {
+      if (!coreProductionEnabled() || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Produção indisponível ou sessão expirada.");
+      const token = clients.auth.getAccessToken();
+      try { return await operation(clients.production); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
+    },
     pdv: async operation => {
       if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
       const token = clients.auth.getAccessToken();
