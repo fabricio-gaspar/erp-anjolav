@@ -2,6 +2,11 @@ import type { Agendamento } from "@/hooks/useAgendamentos";
 
 type Area = "residencial" | "industrial";
 type Input = { tenantId: string; area: Area; start: string; end: string; pendingOnly: boolean; type: "retirada" | "entrega" | null; page: number };
+export type AgendaChange = { tenantId: string; area: Area; id: string; revision: string } & (
+  | { action: "reschedule"; data: { date: string; time: string | null } }
+  | { action: "observe"; data: { notes: string } }
+  | { action: "cancel"; data: { reason: string } }
+);
 type Page = { items: Agendamento[]; page: number; hasMore: boolean };
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -13,6 +18,19 @@ export class CoreAgendaError extends Error {
 
 export function createCoreAgendaClient(baseUrl: string, auth: { getAccessToken(): string | null }) {
   return {
+    async change(input: AgendaChange): Promise<void> {
+      const token = auth.getAccessToken();
+      if (!token) throw new CoreAgendaError("Entre novamente para alterar a agenda.", 401);
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}/v1/agenda/appointments/change`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(input) });
+      } catch { throw new CoreAgendaError("Não foi possível confirmar a alteração. Atualize a agenda antes de tentar novamente.", null); }
+      if (!response.ok) throw new CoreAgendaError(response.status === 409 ? "Agendamento indisponível ou alterado. Atualize a agenda." : "Não foi possível alterar a agenda para esta empresa e área.", response.status);
+      let body: unknown;
+      try { body = await response.json(); } catch { throw new CoreAgendaError("Resposta inválida. Atualize a agenda.", null); }
+      if (!object(body) || !object(body.data) || body.data.id !== input.id) throw new CoreAgendaError("Resposta inválida. Atualize a agenda.", null);
+    },
     async appointments(input: Input, signal?: AbortSignal): Promise<Page> {
       const token = auth.getAccessToken();
       if (!token) throw new CoreAgendaError("Entre novamente para consultar a agenda.", 401);

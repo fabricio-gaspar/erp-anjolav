@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { getPdvReturnNavigation } from "@/lib/pdvNavigation";
+import { corePdvEnabled } from "@/dev/coreDevMode";
+import { CoreDevBrand } from "@/dev/CoreDevBrand";
 import { useAuth } from "@/contexts/AuthContext";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { useOptionalCoreAuth } from "@/dev/CoreAuthProvider";
@@ -16,6 +20,7 @@ type View = "lista" | "dados" | "endereco";
 /** Uses the ERP's existing identity and address forms, with the core API hooks. */
 export default function CoreClientesERP() {
   const auth = useAuth();
+  const { state } = useLocation();
   const core = useOptionalCoreAuth();
   const { activeArea } = useWorkspace();
   const [view, setView] = useState<View>("lista");
@@ -24,6 +29,7 @@ export default function CoreClientesERP() {
   const [input, setInput] = useState("");
   const [term, setTerm] = useState("");
   const area = activeArea === "industrial" ? "industrial" : "residencial";
+  const back = getPdvReturnNavigation(corePdvEnabled() ? state : null, area);
   const tenantId = auth.activeTenant?.id;
   const employeeId = auth.funcionario?.id;
   useEffect(() => {
@@ -45,9 +51,10 @@ export default function CoreClientesERP() {
   const rows = !waiting && !query.isError && term === input.trim() ? query.data ?? [] : [];
   function open(id: string | null) { setCustomerId(id); setCnpjData(null); setView("dados"); }
   return <main className="mx-auto max-w-6xl space-y-5 p-6 text-foreground">
+    <CoreDevBrand />
     <header className="flex flex-wrap items-center justify-between gap-4">
       <div><p className="text-xs font-semibold uppercase text-muted-foreground">Cadastro de clientes</p><h1 className="text-2xl font-bold">Clientes {area === "industrial" ? "industriais" : "domésticos"}</h1></div>
-      <div className="flex gap-2"><Button variant="outline" onClick={() => setView("lista")}>Lista</Button><Button onClick={() => open(null)}>Novo cliente</Button><Button variant="outline" onClick={() => void auth.signOut()}>Sair</Button></div>
+      <div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link to={back.to}>{back.label}</Link></Button><Button variant="outline" onClick={() => setView("lista")}>Lista</Button><Button onClick={() => open(null)}>Novo cliente</Button><Button variant="outline" onClick={() => void auth.signOut()}>Sair</Button></div>
     </header>
     {view === "lista" && <section className="space-y-4 rounded-lg border bg-card p-4">
       <ClienteDirectorySearch value={input} onValueChange={setInput} />

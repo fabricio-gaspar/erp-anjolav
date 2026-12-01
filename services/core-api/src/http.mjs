@@ -155,7 +155,7 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, adminFinanceSettings = null, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, agenda = null, files = null, stock = null, industrialBilling = null, suppliers = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
+export function createApiServer({ auth, adminFinanceSettings = null, customers, customerDetails = null, customerWrites = null, pdv = null, production = null, catalog = null, agenda = null, agendaWrites = null, files = null, stock = null, industrialBilling = null, suppliers = null, devAttachments = null, employees = null, publicAssets = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
@@ -219,6 +219,12 @@ export function createApiServer({ auth, adminFinanceSettings = null, customers, 
         const payload = await body(request, config.requestBodyLimitBytes);
         if (Object.hasOwn(payload, "accessToken")) throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
         json(response, 200, { data: await agenda.appointments({ ...payload, accessToken }) });
+      } else if (key === "POST /v1/agenda/appointments/change") {
+        const accessToken = bearer(request);
+        if (!agendaWrites) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.hasOwn(payload, "accessToken")) throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
+        json(response, 200, { data: await agendaWrites.change({ ...payload, accessToken }) });
       } else if (key === "POST /v1/admin/finance-settings") {
         const accessToken = bearer(request);
         if (!adminFinanceSettings) throw new ApiError(503, "settings_unavailable", "Configurações financeiras indisponíveis.");

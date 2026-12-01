@@ -76,6 +76,10 @@ test('rota exige bearer e não aceita token no corpo', async () => {
 test('agenda é opt-in e restrita a development', () => {
   const env = { ANJOLAV_APP_ENV: 'development', APP_ORIGIN: 'http://localhost:5173', DATABASE_URL: 'postgresql://user:password@localhost:5432/localdb', AUTH_TOKEN_PEPPER: 'a'.repeat(48), JWT_ACCESS_SECRET: 'b'.repeat(48), MFA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'), REFRESH_TOKEN_PEPPER: 'c'.repeat(48) };
   assert.equal(loadConfig(env).agendaReadEnabled, false);
+  assert.equal(loadConfig(env).agendaWriteEnabled, false);
+  assert.throws(() => loadConfig({ ...env, ANJOLAV_AGENDA_WRITE_ENABLED: 'true' }), /Escrita da agenda exige/);
+  assert.equal(loadConfig({ ...env, ANJOLAV_AGENDA_READ_ENABLED: 'true', ANJOLAV_AGENDA_WRITE_ENABLED: 'true' }).agendaWriteEnabled, true);
+  assert.throws(() => loadConfig({ ...env, ANJOLAV_APP_ENV: 'production', ANJOLAV_AGENDA_WRITE_ENABLED: 'true' }), /Escrita da agenda exige/);
   assert.equal(loadConfig({ ...env, ANJOLAV_AGENDA_READ_ENABLED: 'true' }).agendaReadEnabled, true);
   assert.throws(() => loadConfig({ ...env, ANJOLAV_APP_ENV: 'production', ANJOLAV_AGENDA_READ_ENABLED: 'true' }), /agenda exige development/);
 });

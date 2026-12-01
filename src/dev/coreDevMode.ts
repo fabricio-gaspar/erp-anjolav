@@ -56,8 +56,16 @@ export const coreManualRecoveryEnabled = () => import.meta.env.DEV && coreDevEna
 
 export const coreLegacyAuthEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
   import.meta.env.VITE_DEV_LEGACY_AUTH === "core" && localFilesOriginAllowed();
-export const coreCustomerWriteEnabled = () => coreLegacyAuthEnabled() && import.meta.env.VITE_DEV_CUSTOMER_WRITE === "core";
+export function coreCustomerWriteEnabled(): boolean {
+  if (!coreDevEnabled() || import.meta.env.VITE_DEV_CUSTOMER_WRITE !== "core") return false;
+  if (coreLegacyAuthEnabled()) return true;
+  const origin = "https://dev.anjolav.wfdigital.com.br";
+  return import.meta.env.VITE_DEV_CUSTOMERS === "core" && window.location.origin === origin &&
+    import.meta.env.VITE_DEV_FRONTEND_ORIGIN === origin && import.meta.env.VITE_CORE_API_DEV_ORIGIN === origin;
+}
 
 export const coreIndustrialBillingEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_INDUSTRIAL_BILLING === "core";
 
 export const coreAgendaEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_AGENDA === "core";
+
+export const coreAgendaWriteEnabled = () => coreAgendaEnabled() && import.meta.env.VITE_DEV_AGENDA_WRITE === "core";

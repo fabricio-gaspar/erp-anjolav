@@ -18,7 +18,9 @@ const coordinate = (v: unknown, maximum: number): number | null => {
 
 export function createCoreCustomerWriteClient(origin: string, auth: Auth) {
   const url = new URL(origin);
-  if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Escrita exige API local.");
+  const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const devHttps = url.origin === "https://dev.anjolav.wfdigital.com.br";
+  if ((!local && !devHttps) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Origem da API de clientes inválida.");
   async function request(path: string, scope: Scope, extra: Record<string, unknown>, signal?: AbortSignal) {
     if (!UUID.test(scope.tenantId) || !["residencial", "industrial"].includes(scope.area)) throw new Error("Escopo inválido.");
     const token = auth.getAccessToken(); if (!token) throw new Error("Sessão indisponível.");

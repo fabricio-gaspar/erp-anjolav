@@ -71,7 +71,7 @@ export function createAgendaService({ authService }) {
       if (s?.api !== true || s.dev_database !== true || s.rls !== true) throw unavailable();
       if (s.actor !== true || s.tenant !== true || s.module !== true || s.area !== true) throw denied();
       const { rows } = await client.query(`select a.id,a.cliente_id,a.tipo,a.data::text as data,a.horario::text as horario,
-        a.frequencia,a.recorrente,a.gerado_por_configuracao_cliente,a.motorista_id,a.observacoes,a.status,a.created_at,a.updated_at,
+        a.frequencia,a.recorrente,a.gerado_por_configuracao_cliente,a.motorista_id,a.observacoes,a.status,a.created_at,a.updated_at::text as updated_at,
         c.razao_social, m.nome as motorista_nome
         from public.agendamentos a
         join public.clientes c on c.id=a.cliente_id and c.tenant_id=a.tenant_id

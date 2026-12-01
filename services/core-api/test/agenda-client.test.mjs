@@ -23,3 +23,18 @@ test('cliente rejeita resposta malformada e sessão ausente', async t => {
   await assert.rejects(createCoreAgendaClient('https://dev.example.test', { getAccessToken: () => 'token' }).appointments(input), /Resposta inválida/);
   await assert.rejects(createCoreAgendaClient('https://dev.example.test', { getAccessToken: () => null }).appointments(input), error => error.status === 401);
 });
+test('alteração usa apenas bearer, não repete automaticamente e reconhece conflito', async t => {
+  let requests = 0;
+  const change = { tenantId, area: 'residencial', id: itemId, revision: '2026-01-01 10:00:00+00', action: 'cancel', data: { reason: '' } };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests++;
+    assert.equal(url, 'https://dev.example.test/v1/agenda/appointments/change');
+    assert.equal(options.headers.Authorization, 'Bearer token');
+    assert.equal(options.credentials, 'omit');
+    assert.deepEqual(JSON.parse(options.body), change);
+    return Response.json({}, { status: 409 });
+  });
+  const client = createCoreAgendaClient('https://dev.example.test', { getAccessToken: () => 'token' });
+  await assert.rejects(client.change(change), error => error.status === 409 && /alterado/.test(error.message));
+  assert.equal(requests, 1);
+});

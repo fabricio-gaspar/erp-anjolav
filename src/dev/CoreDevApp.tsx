@@ -1,5 +1,5 @@
 import CoreAdminFinanceSettings from "./CoreAdminFinanceSettings";
-import { Fragment, useCallback, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useState } from "react";
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, type Location } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { AuthShell } from "@/components/auth/AuthShell";
@@ -16,7 +16,7 @@ import CorePdv from "./CorePdv";
 import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
 import CoreChangePassword from "./CoreChangePassword";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAgendaEnabled, coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled, coreSupplierDirectoryEnabled } from "./coreDevMode";
+import { coreAgendaEnabled, coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreCustomerWriteEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled, coreSupplierDirectoryEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
 import CoreStock from "./CoreStock";
 import CoreSupplierDirectory from "./CoreSupplierDirectory";
@@ -27,6 +27,8 @@ import CoreIndustrialBilling from "./CoreIndustrialBilling";
 import CoreOrderAttachments from "./CoreOrderAttachments";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
 import type { ActivationSecret } from "./adminActivationFragment";
+
+const CoreCustomerEditor = lazy(() => import("./CoreCustomerEditor"));
 
 const pdvAreas = [
   { area: "residencial", label: "Doméstico" },
@@ -240,7 +242,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
               <Route path={`/${area}/caixa`} element={<CoreRedirect to={`${pdv}/rol`} />} />
             </>}
             {coreCustomerDirectoryEnabled() && <>
-              <Route path={`${pdv}/clientes`} element={<CoreCustomerDirectory key={area} area={area} />} />
+              <Route path={`${pdv}/clientes`} element={<Suspense fallback={<main role="status">Carregando clientes…</main>}>{coreCustomerWriteEnabled() ? <CoreCustomerEditor key={area} /> : <CoreCustomerDirectory key={area} area={area} />}</Suspense>} />
               <Route path={`/${area}/clientes`} element={<CoreRedirect to={`${pdv}/clientes`} />} />
             </>}
             {coreAgendaEnabled() && <>

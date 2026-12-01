@@ -74,7 +74,12 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const localActivation = env.VITE_DEV_ADMIN_ACTIVATION === "core";
   const localRecovery = env.VITE_DEV_MANUAL_PASSWORD_RESET === "core";
   const legacyCoreBridge = env.VITE_DEV_LEGACY_AUTH === "core";
-  if (env.VITE_DEV_CUSTOMER_WRITE === "core" && !legacyCoreBridge) throw new Error("Cadastro próprio exige ponte de sessão DEV.");
+  if (env.VITE_DEV_AGENDA_WRITE === "core" && (!coreOnly || env.VITE_DEV_AGENDA !== "core")) throw new Error("Escrita da agenda exige Agenda CORE em development.");
+  if (env.VITE_DEV_CUSTOMER_WRITE === "core" && (!coreOnly || (!legacyCoreBridge &&
+      (env.VITE_DEV_CUSTOMERS !== "core" || env.VITE_CORE_API_DEV_ORIGIN !== "https://dev.anjolav.wfdigital.com.br" ||
+       env.VITE_DEV_FRONTEND_ORIGIN !== "https://dev.anjolav.wfdigital.com.br")))) {
+    throw new Error("Cadastro próprio exige diretório CORE e origem HTTPS DEV autorizada, ou ponte local.");
+  }
   if ((localActivation || localRecovery || legacyCoreBridge) && (!coreOnly || command !== "serve" || isPreview)) throw new Error("Ativação e recuperação manuais exigem servidor Vite local em DEV.");
   if (coreOnly) {
     let api: URL;
@@ -189,7 +194,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
   ],
   resolve: {
     alias: {
-      ...(legacyCoreBridge ? { "@/integrations/supabase/client": fileURLToPath(new URL("./src/dev/supabase-denied.ts", import.meta.url)) } : {}),
+      ...((legacyCoreBridge || (coreOnly && env.VITE_DEV_CUSTOMER_WRITE === "core")) ? { "@/integrations/supabase/client": fileURLToPath(new URL("./src/dev/supabase-denied.ts", import.meta.url)) } : {}),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
