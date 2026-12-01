@@ -31,3 +31,7 @@ export function coreDevOrigin(): string {
   }
   return url.origin;
 }
+
+// This flow is available only in an explicitly opted-in, direct local Vite server.
+export const coreAdminActivationEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
+  import.meta.env.VITE_DEV_ADMIN_ACTIVATION === "core" && localFilesOriginAllowed();

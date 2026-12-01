@@ -1,4 +1,5 @@
 import { StrictMode } from "react";
+import { captureAdminActivationFragment } from "./dev/adminActivationFragment";
 import { createRoot } from "react-dom/client";
 import { coreDevRequested, coreDevEnabled, coreDevOrigin, localFilesOriginAllowed } from "./dev/coreDevMode";
 import "./index.css";
@@ -7,10 +8,16 @@ import "./styles/consulta-rol.css";
 import "./styles/responsive-system.css";
 import "./styles/admin-panel.css";
 
+const activationCapture = captureAdminActivationFragment();
+
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Root element not found");
 
 async function startApplication() {
+  if (activationCapture?.blocked) {
+    createRoot(rootElement).render(<main role="alert">Ativação indisponível neste ambiente.</main>);
+    return;
+  }
   // DEV requires explicit opt-in and an authorized frontend/API origin.
   // Do not load Supabase or operational routes in this mode: they still depend
   // on a different identity and must not inherit the core API session.
@@ -40,7 +47,7 @@ async function startApplication() {
   const diagnostic = import.meta.env.DEV && local && window.location.pathname === "/dev/autenticacao-propria";
   if (coreMode) {
     const { default: CoreDevApp } = await import("./dev/CoreDevApp");
-    createRoot(rootElement).render(<StrictMode><CoreDevApp /></StrictMode>);
+    createRoot(rootElement).render(<StrictMode><CoreDevApp activationSecret={activationCapture?.secret ?? null} /></StrictMode>);
     return;
   }
   if (diagnostic) {

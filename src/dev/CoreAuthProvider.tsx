@@ -3,7 +3,7 @@ import { createCoreAuthClient, type AuthContext as CoreContext, type Authenticat
 import { createCoreCustomerClient, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
 import { createCoreOrderAttachmentsClient } from "@/lib/coreOrderAttachmentsClient";
 import type { OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
-import { coreFilesEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreFilesEnabled } from "./coreDevMode";
 import { createCorePdvClient } from "@/lib/corePdvClient";
 
 type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
@@ -14,6 +14,8 @@ type CoreAuth = {
   notice: string | null;
   login: (login: string, password: string) => Promise<void>;
   activate: (token: string, password: string) => Promise<void>;
+  consumeAdminActivation: (token: string, password: string) => Promise<void>;
+  issueAdminActivation: (targetUserId: string) => Promise<{ activationUrl: string; expiresAt: string }>;
   requestPasswordReset: (login: string) => Promise<void>;
   resetPassword: (token: string, password: string) => Promise<void>;
   enroll: () => Promise<void>;
@@ -136,6 +138,26 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     activate: (token, password) => exclusive(async () => {
       reset();
       accept(await clients.auth.activate(token, password));
+    }),
+    consumeAdminActivation: (token, password) => exclusive(async () => {
+      if (!coreAdminActivationEnabled() || state.phase !== "signed_out") throw new Error("Ativação indisponível nesta sessão.");
+      reset();
+      accept(await clients.auth.consumeAdminActivation(token, password));
+    }),
+    issueAdminActivation: (targetUserId) => exclusive(async () => {
+      const context = state.context?.securityContext;
+      const tenantId = context?.tenantId;
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!coreAdminActivationEnabled() || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt ||
+          context?.isAdmin !== true || typeof tenantId !== "string" || !uuid.test(tenantId) || !uuid.test(targetUserId)) {
+        throw new Error("Emissão indisponível para esta sessão ou destinatário.");
+      }
+      const token = clients.auth.getAccessToken();
+      try { return await clients.auth.issueAdminActivation(tenantId, targetUserId, window.location.origin); }
+      catch (error) {
+        if (token && token === clients.auth.getAccessToken() && typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+        throw error;
+      }
     }),
     requestPasswordReset: (login) => exclusive(async () => {
       await clients.auth.requestPasswordReset(login);

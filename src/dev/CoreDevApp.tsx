@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
-import { coreDevOrigin } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreDevOrigin } from "./coreDevMode";
+import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
+import type { ActivationSecret } from "./adminActivationFragment";
 
 function CoreLogin() {
   const auth = useCoreAuth();
@@ -97,7 +99,7 @@ function CoreForgotPassword() {
   }} />;
 }
 
-export default function CoreDevApp() {
+export default function CoreDevApp({ activationSecret }: { activationSecret: ActivationSecret | null }) {
   try {
     const configured = coreDevOrigin();
     return <CoreAuthProvider origin={configured}><BrowserRouter><Routes>
@@ -105,6 +107,8 @@ export default function CoreDevApp() {
       <Route path="/login/central" element={<CoreLogin />} />
       <Route path="/login/pdv" element={<CoreLogin />} />
       <Route path="/mfa" element={<CoreMfa />} />
+      {coreAdminActivationEnabled() && <Route path="/ativacao-admin" element={<CoreAdminActivationConsume secret={activationSecret} />} />}
+      {coreAdminActivationEnabled() && <Route path="/admin/ativacoes" element={<CoreAdminActivationIssue />} />}
       <Route path="/forgot-password" element={<CoreForgotPassword />} />
       <Route path="/" element={<CoreEntry />} />
       <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />

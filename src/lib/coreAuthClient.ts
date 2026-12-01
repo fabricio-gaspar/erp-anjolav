@@ -132,6 +132,23 @@ export function createCoreAuthClient({ baseUrl, fetch: fetchImpl = globalThis.fe
     getAccessToken: (): string | null => accessToken,
     login: (login: string, password: string) => enqueue(() => authenticate("/v1/auth/login", { login, password })),
     activate: (token: string, password: string) => enqueue(() => authenticate("/v1/auth/activate", { token, password })),
+    consumeAdminActivation: (token: string, password: string) => enqueue(() => {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw invalidResponse();
+      return authenticate("/v1/auth/admin-activation/consume", { token, password });
+    }),
+    issueAdminActivation: (tenantId: string, targetUserId: string, pageOrigin: string) => enqueue(async () => {
+      const data = await request("/v1/admin/activation-links", { tenantId, targetUserId }, requireToken());
+      if (!isObject(data) || typeof data.activationUrl !== "string" || typeof data.expiresAt !== "string") throw invalidResponse();
+      let link: URL;
+      try { link = new URL(data.activationUrl); } catch { throw invalidResponse(); }
+      const params = new URLSearchParams(link.hash.slice(1));
+      const expiry = Date.parse(data.expiresAt);
+      if (link.origin !== pageOrigin || link.username || link.password || link.pathname !== "/ativacao-admin" || link.search ||
+          [...params.keys()].length !== 2 || params.getAll("action").length !== 1 || params.get("action") !== "admin-activate" ||
+          params.getAll("token").length !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(params.get("token") || "") ||
+          !Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 31 * 60 * 1000) throw invalidResponse();
+      return { activationUrl: link.href, expiresAt: data.expiresAt };
+    }),
     requestPasswordReset: (login: string) => enqueue(async () => {
       const data = await request("/v1/auth/password/reset/request", { login });
       if (!isObject(data) || data.accepted !== true) throw invalidResponse();

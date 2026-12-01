@@ -42,10 +42,9 @@ em `app_auth.admin_activation_audit`; não armazena token bruto nem hash na
 tabela de auditoria. Falhas ou negações não geram registro nessa tabela;
 requisições continuam registradas de forma resumida no log da API.
 
-A página consumidora ainda precisa ser implementada: ela deve extrair o token
-do fragmento, removê-lo imediatamente do histórico, evitar scripts de terceiros,
-não incluir o token em URLs de rede e chamar o endpoint de consumo. Portanto,
-este incremento é somente backend e o link não está integrado ao frontend atual.
+A interface local opcional está descrita em `src/dev/ADMIN-ACTIVATION-LOCAL.md`.
+Ela permanece desabilitada por padrão e não constitui publicação nem validação
+do fluxo. A emissão e o consumo continuam condicionados às verificações da API.
 
 ## Banco e pré-condições futuras
 

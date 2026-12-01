@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
+import { coreAdminActivationEnabled } from "./coreDevMode";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PdvCustomerSearchField } from "@/components/caixa/PdvCustomerSearchField";
@@ -54,6 +55,7 @@ function SearchContent({ actorId, tenantId }: { actorId: string; tenantId: strin
       </div>
     </section>
     <div className="flex flex-wrap gap-2 pt-20">
+      {coreAdminActivationEnabled() && auth.state.context?.securityContext.isAdmin === true && <Button asChild variant="outline"><Link to="/admin/ativacoes">Ativar conta</Link></Button>}
       <Button variant="outline" disabled={auth.busy} onClick={async () => {
         setLogoutError(null);
         try { await auth.logout(); } catch { setLogoutError("Não foi possível confirmar o encerramento no servidor."); }

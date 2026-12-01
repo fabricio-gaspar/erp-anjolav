@@ -68,9 +68,11 @@ function coreDevEntry(): Plugin {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command, isPreview }) => {
   const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
   const coreOnly = mode === "development" && env.VITE_APP_ENV === "development" && env.VITE_DEV_AUTH_PROVIDER === "core";
+  const localActivation = env.VITE_DEV_ADMIN_ACTIVATION === "core";
+  if (localActivation && (!coreOnly || command !== "serve" || isPreview)) throw new Error("Ativação administrativa exige servidor Vite local em DEV.");
   if (coreOnly) {
     let api: URL;
     try { api = new URL(env.VITE_CORE_API_DEV_ORIGIN || ""); }
@@ -81,6 +83,7 @@ export default defineConfig(({ mode }) => {
           api.hostname === "anjolav-erp.fabriciogasparr.chatgpt.site" || env.VITE_DEV_FRONTEND_ORIGIN !== api.origin)) {
       throw new Error("Configure uma origem DEV válida e, fora de localhost, a mesma origem HTTPS para frontend e API.");
     }
+    if (localActivation && (!local || api.protocol !== "http:")) throw new Error("Ativação administrativa exige API HTTP local.");
     if (env.VITE_DEV_ORDER_ATTACHMENTS === "core") {
       throw new Error("Anexos próprios indisponíveis: a API ainda não possui contrato de listagem compatível.");
     }
@@ -88,7 +91,7 @@ export default defineConfig(({ mode }) => {
   const target = resolveSupabase(mode);
   return {
   server: {
-    host: "::",
+    host: localActivation ? "127.0.0.1" : "::",
     port: 8080,
     hmr: {
       overlay: false,
