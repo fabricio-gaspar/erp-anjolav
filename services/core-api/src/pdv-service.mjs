@@ -219,6 +219,22 @@ export function createPdvService({ authService }) {
     if (rows.length !== 1 || rows[0].status !== "ABERTO") throw missing();
   }
   const orderTables = ["public.ordens_servico", "public.clientes"];
+  async function openCashRegisters(input) {
+    keys(input, ["accessToken", "tenantId", "area"]);
+    return scoped(input, { modules: ["caixa"], tables: ["public.caixas"], readOnly: true }, async ({ client, account, tenantId, area }) => {
+      // Caixas são compartilhados por empresa no fluxo existente. A área é
+      // autorizada para a sessão, não atribuída artificialmente ao caixa.
+      const { rows } = await client.query(`select c.id,c.identificador_caixa,c.data_abertura
+        from public.caixas c
+        where row_security_active(to_regclass('public.caixas'))
+          and auth.uid()=$2::uuid and c.tenant_id=$1::uuid
+          and c.tenant_id=private.current_tenant_id() and c.status='ABERTO'
+          and private.has_any_module_access($3::text[]) and private.can_access_area($4::text)
+        order by c.identificador_caixa, c.id limit 101`, [tenantId, account.id, ["caixa"], area]);
+      if (rows.length > 100) throw new ApiError(503, "pdv_cash_list_too_large", "Há caixas demais para seleção; contate o administrador DEV.");
+      return { items: rows };
+    });
+  }
   async function search(input) {
     keys(input, ["accessToken", "tenantId", "area", "term", "status", "dateFrom", "dateTo", "cursor"]);
     const term = text(input.term, 120, true) ?? "";
@@ -352,5 +368,5 @@ export function createPdvService({ authService }) {
       return result.result;
     });
   }
-  return Object.freeze({ search, items, create, receive, close, position });
+  return Object.freeze({ openCashRegisters, search, items, create, receive, close, position });
 }

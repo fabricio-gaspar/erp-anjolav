@@ -209,12 +209,13 @@ export function createApiServer({ auth, customers, pdv = null, catalog = null, f
           term: payload.term,
         });
         json(response, 200, { data: result });
-      } else if (["POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
+      } else if (["POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
         "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position"].includes(key)) {
         const accessToken = bearer(request);
         if (!pdv) throw new ApiError(503, "pdv_unavailable", "PDV indisponível.");
         const payload = await body(request, config.requestBodyLimitBytes);
         const handlers = {
+          "POST /v1/pdv/cash-registers/open": pdv.openCashRegisters,
           "POST /v1/pdv/orders/search": pdv.search,
           "POST /v1/pdv/orders/items": pdv.items,
           "POST /v1/pdv/orders/create": pdv.create,

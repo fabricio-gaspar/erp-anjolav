@@ -7,6 +7,7 @@ type Scope = { tenantId: string; area: CustomerSearchArea };
 export type PdvOrder = { id: string; numero: string; created_at: string; status: string; valor_total: string; valor_pago: string; status_pagamento: string; cliente: { razao_social: string; nome_fantasia: string | null } };
 export type PdvItem = { id: string; quantidade: string; posicao_prateleira: string | null; produto: { nome: string; codigo: string | null } | null };
 export type CatalogItem = { id: string; nome: string; codigo: string | null; unidade: string | null };
+export type OpenCashRegister = { id: string; identificador_caixa: string; data_abertura: string };
 type Cursor = { createdAt: string; id: string };
 export class CorePdvError extends Error {
   constructor(message: string, readonly status: number | null, readonly uncertain: boolean) { super(message); }
@@ -34,6 +35,13 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
   }
   const invalid = () => new CorePdvError("Resposta inválida da API.", null, false);
   return {
+    async openCashRegisters(scope: Scope) {
+      const data = await post("/v1/pdv/cash-registers/open", scope);
+      if (!Array.isArray(data.items) || data.items.length > 100 || !data.items.every((item: unknown) =>
+        object(item) && uuid(item.id) && typeof item.identificador_caixa === "string" && item.identificador_caixa.length > 0 &&
+        typeof item.data_abertura === "string" && Number.isFinite(Date.parse(item.data_abertura)))) throw invalid();
+      return data.items as OpenCashRegister[];
+    },
     async search(scope: Scope, term: string, cursor?: Cursor) {
       const data = await post("/v1/pdv/orders/search", { ...scope, term, ...(cursor ? { cursor } : {}) });
       if (!Array.isArray(data.items) || data.items.length > 30 || !data.items.every((x: unknown) => object(x) && uuid(x.id) && typeof x.numero === "string" && typeof x.created_at === "string" && typeof x.status === "string" && object(x.cliente) && typeof x.cliente.razao_social === "string") ||

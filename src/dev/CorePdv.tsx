@@ -1,10 +1,10 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Navigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PdvCustomerSearchField } from "@/components/caixa/PdvCustomerSearchField";
 import { PdvCustomerResultRows } from "@/components/caixa/PdvCustomerResultRows";
-import { CorePdvError, type PdvOrder, type PdvItem, type CatalogItem } from "@/lib/corePdvClient";
+import { CorePdvError, type PdvOrder, type PdvItem, type CatalogItem, type OpenCashRegister } from "@/lib/corePdvClient";
 import type { CustomerSearchArea, CustomerSearchItem } from "@/lib/coreCustomerClient";
 import type { PdvManualPayment } from "@/lib/pdvPayment";
 import { useCoreAuth } from "./CoreAuthProvider";
@@ -40,6 +40,10 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   const [deliveryDate, setDeliveryDate] = useState("");
   const [notes, setNotes] = useState("");
   const [cashId, setCashId] = useState("");
+  const [cashRegisters, setCashRegisters] = useState<OpenCashRegister[]>([]);
+  const [cashLoading, setCashLoading] = useState(true);
+  const [cashError, setCashError] = useState("");
+  const [cashRefresh, setCashRefresh] = useState(0);
   const [term, setTerm] = useState("");
   const [searchedTerm, setSearchedTerm] = useState("");
   const [orders, setOrders] = useState<PdvOrder[]>([]);
@@ -52,6 +56,17 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   const [received, setReceived] = useState("");
   const [installments, setInstallments] = useState("1");
   const [moment, setMoment] = useState<"ENTRADA" | "RETIRADA">("RETIRADA");
+
+  useEffect(() => {
+    let active = true;
+    setCashId(""); setCashRegisters([]); setCashError(""); setCashLoading(true);
+    void auth.pdv(client => client.openCashRegisters({ tenantId, area })).then(
+      result => { if (active) setCashRegisters(result); },
+      caught => { if (active) setCashError(caught instanceof Error ? caught.message : "Caixas indisponíveis."); },
+    ).finally(() => { if (active) setCashLoading(false); });
+    return () => { active = false; };
+    // A sessão é recriada quando cacheScope muda; auth.pdv muda em cada render.
+  }, [tenantId, area, auth.state.cacheScope, cashRefresh]);
 
   async function run(action: () => Promise<void>, mutation = false) {
     if (lock.current || (mutation && uncertain)) return;
@@ -68,7 +83,7 @@ function PdvContent({ tenantId }: { tenantId: string }) {
     } finally { lock.current = false; setBusy(false); }
   }
   function changeArea(value: CustomerSearchArea) {
-    setArea(value); setCustomers([]); setCustomer(null); setProducts([]); setCart([]); setOrders([]); setNext(null); setSelected(null); setItems([]); setNextItem(null); setNotice(""); setError("");
+    setArea(value); setCashId(""); setCashRegisters([]); setCashLoading(true); setCustomers([]); setCustomer(null); setProducts([]); setCart([]); setOrders([]); setNext(null); setSelected(null); setItems([]); setNextItem(null); setNotice(""); setError("");
   }
   async function searchOrders(cursor?: Cursor) {
     const q = cursor ? searchedTerm : term.trim();
@@ -99,14 +114,14 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   async function pay(event: FormEvent) {
     event.preventDefault();
     await run(async () => {
-      if (!selected || !uuid.test(cashId.trim())) throw new CorePdvError("Informe o identificador de um caixa aberto e selecione um ROL.", 400, false);
+      if (!selected || cashLoading || cashError || !cashRegisters.some(register => register.id === cashId)) throw new CorePdvError("Selecione um caixa aberto disponível e um ROL.", 400, false);
       const value = Number(amount), tendered = Number(received), parts = Number(installments);
       if (!Number.isFinite(value) || value <= 0 || Math.abs(value * 100 - Math.round(value * 100)) > 0.000001) throw new CorePdvError("Informe um valor válido com até duas casas decimais.", 400, false);
       if (method === "DINHEIRO" && (!Number.isFinite(tendered) || tendered < value || Math.abs(tendered * 100 - Math.round(tendered * 100)) > 0.000001)) throw new CorePdvError("Informe o valor recebido em dinheiro, igual ou superior ao pagamento.", 400, false);
       if (method === "CARTAO_CREDITO" && (!Number.isInteger(parts) || parts < 1 || parts > 24)) throw new CorePdvError("Informe entre 1 e 24 parcelas.", 400, false);
       const payment: PdvManualPayment = { method, amount: value, installments: method === "CARTAO_CREDITO" ? parts : 1,
         ...(method === "DINHEIRO" ? { amountReceived: tendered } : {}) };
-      await auth.pdv(client => client.receive(scope, { orderId: selected.id, cashRegisterId: cashId.trim(), moment, payment, idempotencyKey: `pdv:receipt:${crypto.randomUUID()}` }));
+      await auth.pdv(client => client.receive(scope, { orderId: selected.id, cashRegisterId: cashId, moment, payment, idempotencyKey: `pdv:receipt:${crypto.randomUUID()}` }));
       setAmount(""); setReceived(""); setSelected(null); setItems([]); setNotice("Pagamento registrado pela API. Pesquise novamente para conferir o saldo.");
     }, true);
   }
@@ -121,7 +136,7 @@ function PdvContent({ tenantId }: { tenantId: string }) {
       <div className="space-y-2">{orders.map(order => <button type="button" className="block w-full rounded border p-3 text-left hover:bg-muted" key={order.id} disabled={busy} onClick={() => void run(() => loadItems(order))}><strong>{order.numero}</strong> · {order.cliente.nome_fantasia || order.cliente.razao_social} · {order.status} · total {order.valor_total} · pago {order.valor_pago}</button>)}</div>
       {next && <Button variant="outline" disabled={busy} onClick={() => void run(() => searchOrders(next))}>Mais ROLs</Button>}
       {selected && <div className="space-y-3 rounded border p-3"><h3 className="font-bold">ROL {selected.numero} — {selected.status} / {selected.status_pagamento}</h3><ul className="list-inside list-disc">{items.map(item => <li key={item.id}>{item.produto?.nome || "Produto indisponível"} · quantidade {item.quantidade} {item.posicao_prateleira ? `· posição ${item.posicao_prateleira}` : ""}</li>)}</ul>{nextItem && <Button variant="outline" disabled={busy} onClick={() => void run(() => loadItems(selected, nextItem))}>Mais itens</Button>}
-        <form onSubmit={event => void pay(event)} className="grid gap-2 sm:grid-cols-2"><h4 className="font-bold sm:col-span-2">Registrar pagamento manual</h4><label>Identificador do caixa aberto<Input value={cashId} onChange={event => setCashId(event.target.value)} placeholder="UUID do caixa" required /></label><label>Momento<select className={field} value={moment} onChange={event => setMoment(event.target.value as typeof moment)}><option value="ENTRADA">Entrada</option><option value="RETIRADA">Retirada</option></select></label><label>Forma<select className={field} value={method} onChange={event => setMethod(event.target.value as Method)}><option value="DINHEIRO">Dinheiro</option><option value="PIX">PIX confirmado externamente</option><option value="CARTAO_CREDITO">Cartão de crédito</option><option value="CARTAO_DEBITO">Cartão de débito</option></select></label><label>Valor do pagamento<Input type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} required /></label>{method === "DINHEIRO" && <label>Valor recebido<Input type="number" min="0.01" step="0.01" value={received} onChange={event => setReceived(event.target.value)} required /></label>}{method === "CARTAO_CREDITO" && <label>Parcelas<Input type="number" min="1" max="24" step="1" value={installments} onChange={event => setInstallments(event.target.value)} required /></label>}<p className="text-sm text-muted-foreground sm:col-span-2">PIX registra apenas pagamento já confirmado no terminal; esta tela não gera cobrança ou QR.</p><Button disabled={busy || uncertain}>Registrar pagamento</Button></form>
+        <form onSubmit={event => void pay(event)} className="grid gap-2 sm:grid-cols-2"><h4 className="font-bold sm:col-span-2">Registrar pagamento manual</h4><div className="space-y-1"><label htmlFor="pdv-cash-register">Caixa aberto</label><select id="pdv-cash-register" className={field} value={cashId} disabled={busy || cashLoading || !!cashError || !cashRegisters.length} onChange={event => setCashId(event.target.value)} required><option value="">{cashLoading ? "Carregando caixas…" : "Selecione um caixa"}</option>{cashRegisters.map(register => <option key={register.id} value={register.id}>{register.identificador_caixa} — aberto em {new Date(register.data_abertura).toLocaleString("pt-BR")}</option>)}</select><Button type="button" size="sm" variant="outline" disabled={busy || cashLoading} onClick={() => { setCashId(""); setCashRegisters([]); setCashLoading(true); setCashRefresh(value => value + 1); }}>Atualizar caixas</Button><p aria-live="polite" className="text-sm text-muted-foreground">{cashError ? `Não foi possível consultar os caixas: ${cashError}` : !cashLoading && !cashRegisters.length ? "Nenhum caixa aberto acessível nesta empresa e operação." : "Caixas compartilhados pela empresa; selecione o caixa do atendimento."}</p></div><label>Momento<select className={field} value={moment} onChange={event => setMoment(event.target.value as typeof moment)}><option value="ENTRADA">Entrada</option><option value="RETIRADA">Retirada</option></select></label><label>Forma<select className={field} value={method} onChange={event => setMethod(event.target.value as Method)}><option value="DINHEIRO">Dinheiro</option><option value="PIX">PIX confirmado externamente</option><option value="CARTAO_CREDITO">Cartão de crédito</option><option value="CARTAO_DEBITO">Cartão de débito</option></select></label><label>Valor do pagamento<Input type="number" min="0.01" step="0.01" value={amount} onChange={event => setAmount(event.target.value)} required /></label>{method === "DINHEIRO" && <label>Valor recebido<Input type="number" min="0.01" step="0.01" value={received} onChange={event => setReceived(event.target.value)} required /></label>}{method === "CARTAO_CREDITO" && <label>Parcelas<Input type="number" min="1" max="24" step="1" value={installments} onChange={event => setInstallments(event.target.value)} required /></label>}<p className="text-sm text-muted-foreground sm:col-span-2">PIX registra apenas pagamento já confirmado no terminal; esta tela não gera cobrança ou QR.</p><Button disabled={busy || uncertain || cashLoading || !!cashError || !cashId}>Registrar pagamento</Button></form>
         <Button variant="outline" disabled={busy || uncertain} onClick={() => { if (window.confirm(`Confirmar baixa do ROL ${selected.numero}?`)) void run(async () => { await auth.pdv(client => client.close(scope, selected.id)); setSelected(null); setItems([]); setNotice("Baixa solicitada e confirmada pela API. Consulte o ROL para conferir."); }, true); }}>Dar baixa no ROL</Button></div>}
     </section>
     <section className="space-y-3 rounded-lg border p-4"><h2 className="text-lg font-bold">Novo lançamento</h2><p className="text-sm text-muted-foreground">Busca no catálogo autorizado; preços e totais são calculados pelo servidor. Lançamento no balcão sem pagamento inicial.</p><div className="pdv-customer-search"><div className="flex gap-2"><PdvCustomerSearchField value={customerTerm} onValueChange={value => { customerTermRef.current = value; setCustomerTerm(value); setCustomer(null); setCustomers([]); }} /><Button type="button" variant="outline" disabled={busy || !customerTerm.trim()} onClick={() => void run(async () => { const query = customerTerm.trim(); const result = await auth.search({ ...scope, term: query }); if (customerTermRef.current.trim() === query) setCustomers(result.items); })}>Buscar cliente</Button></div>{customers.length > 0 && <div className="pdv-customer-result-list"><PdvCustomerResultRows clients={customers} onSelect={id => { setCustomer(customers.find(c => c.id === id) || null); setCustomers([]); }} /></div>}</div>{customer && <p>Cliente selecionado: <strong>{customer.nome_fantasia || customer.razao_social}</strong></p>}
