@@ -1,0 +1,67 @@
+# Import this file at Caddyfile top level only. Replace any existing DEV site block.
+import dev-anexos.snippet.caddy
+
+https://dev.anjolav.wfdigital.com.br {
+	log_skip
+	@anjolav_dev_allowed remote_ip {$ANJOLAV_DEV_ALLOWED_PEERS}
+	handle @anjolav_dev_allowed {
+		route {
+			header {
+				?Cache-Control "no-store"
+				Referrer-Policy "no-referrer"
+				X-Content-Type-Options "nosniff"
+				X-Robots-Tag "noindex, nofollow"
+			}
+
+			@anjolav_dev_core_post {
+				method POST
+				path /v1/auth/logout-all /v1/auth/password/change /v1/employees/manage
+				path /v1/customers/search /v1/customers/directory/search /v1/customers/get /v1/customers/addresses
+				path /v1/customers/save /v1/customers/address/save /v1/customers/edit/get /v1/customers/edit/addresses /v1/customers/edit/review
+				path /v1/catalog/products/search /v1/catalog/products/get /v1/catalog/services/search
+				path /v1/pdv/cash-registers/open /v1/pdv/orders/search /v1/pdv/orders/items /v1/pdv/orders/create
+				path /v1/pdv/orders/receive /v1/pdv/orders/close /v1/pdv/orders/position /v1/pdv/offline/ready /v1/pdv/offline/orders/create
+				path /v1/production/orders /v1/production/items /v1/production/batches /v1/production/stages /v1/production/advance /v1/production/position
+				path /v1/stock/search /v1/stock/history /v1/stock/movements
+				path /v1/industrial-billing/clients /v1/industrial-billing/rolls /v1/industrial-billing/invoices
+			}
+			reverse_proxy @anjolav_dev_core_post unix//run/anjolav-dev-api/api.sock {
+				header_up Host dev.anjolav.wfdigital.com.br
+				header_up X-Anjolav-Dev-Proxy caddy-uds-v1
+				header_up -Forwarded
+				header_up -X-Real-IP
+				header_up -Cf-*
+				header_up -X-Envoy-*
+			}
+
+			# Keep the legacy allowlist. Public objects in CORE use SHA-256 paths.
+			@anjolav_dev_invalid_asset {
+				method GET
+				path /v1/public-assets/*
+				not path_regexp ^/v1/public-assets/[0-9a-f]{64}$
+			}
+			respond @anjolav_dev_invalid_asset 404
+			import anjolav_dev_private_api
+			@anjolav_dev_reserved path /v1 /api /api/* /healthz /healthz/* /readyz /readyz/* /dev/core-api.html
+			respond @anjolav_dev_reserved 404
+
+			@anjolav_dev_hidden path_regexp (^|/)\.
+			respond @anjolav_dev_hidden 404
+			@anjolav_dev_non_static not method GET HEAD
+			respond @anjolav_dev_non_static 404
+
+			root * {$ANJOLAV_DEV_FRONTEND_ROOT:/srv/anjolav/dev/core-frontend/current}
+			@anjolav_dev_static path /assets /assets/* /favicon.ico /anjolav-pwa-icon.svg /placeholder.svg /robots.txt
+			file_server @anjolav_dev_static
+
+			@anjolav_dev_spa header Accept *text/html*
+			rewrite @anjolav_dev_spa /index.html
+			file_server
+		}
+	}
+
+	handle {
+		header Cache-Control "no-store"
+		respond 403
+	}
+}

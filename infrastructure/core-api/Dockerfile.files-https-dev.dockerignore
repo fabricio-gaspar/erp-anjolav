@@ -1,0 +1,7 @@
+**
+!services/
+!services/core-api/
+!services/core-api/package.json
+!services/core-api/package-lock.json
+!services/core-api/src/
+!services/core-api/src/**

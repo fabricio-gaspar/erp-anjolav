@@ -1,136 +1,132 @@
-name: Promote dev to main
+name: Promover AnjoLav DEV para MAIN
 
 on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: SHA completo que foi homologado na branch dev.
+        description: SHA completo da revisão homologada no DEV
         required: true
         type: string
       release_version:
-        description: "Versão legível da liberação (ex.: 1.0.0 ou 343)."
+        description: Versão da liberação
         required: true
         type: string
       confirmation:
-        description: Digite PROMOVER_MAIN para abrir a PR de produção.
+        description: Digite PROMOVER_MAIN para preparar a revisão de produção
         required: true
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
-  group: promote-dev-to-main
+  group: anjolav-promote-dev-to-main
   cancel-in-progress: false
 
 jobs:
-  prepare-production-pr:
-    if: ${{ inputs.confirmation == 'PROMOVER_MAIN' }}
+  verify-release:
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    # Este gate autoriza somente a abertura da PR. O Environment production deve
-    # ficar reservado ao futuro deploy pós-merge e às migrations em MAIN.
-    environment: release-approval
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Checkout da versão homologada
+      - name: Conferir o SHA homologado e a base da release
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+        with:
+          script: |
+            const repo = context.repo;
+            const sha = process.env.RELEASE_SHA;
+            if (process.env.RELEASE_CONFIRMATION !== 'PROMOVER_MAIN' ||
+                !/^[0-9a-f]{40}$/.test(sha) ||
+                !/^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/.test(process.env.RELEASE_VERSION)) {
+              throw new Error('Informe o SHA completo, a versão e PROMOVER_MAIN.');
+            }
+            const { data: dev } = await github.rest.repos.getBranch({ ...repo, branch: 'dev' });
+            if (dev.commit.sha !== sha) throw new Error('A ponta de dev diverge do SHA homologado.');
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `main...${sha}` });
+            if (comparison.status !== 'ahead') throw new Error('Atualize dev a partir de main e homologue a revisão resultante.');
+            const { data: ci } = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: 'ci.yml', branch: 'dev', event: 'push', head_sha: sha, per_page: 1,
+            });
+            if (ci.workflow_runs[0]?.conclusion !== 'success') {
+              throw new Error('A execução mais recente de CI para este SHA em dev precisa ter concluído com sucesso.');
+            }
+
+      - name: Baixar a revisão homologada
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.release_sha }}
-          fetch-depth: 0
-
-      - name: Conferir que a versão é exatamente a cabeça de dev
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
-        run: |
-          git fetch origin main dev --tags --prune
-          test "$RELEASE_SHA" = "$(git rev-parse HEAD)"
-          test "$RELEASE_SHA" = "$(git rev-parse origin/dev)"
-          git merge-base --is-ancestor origin/main "$RELEASE_SHA"
+          persist-credentials: false
 
       - name: Preparar Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: npm
 
-      - name: Instalar dependências
-        run: npm ci
-
-      - name: Validar contrato das migrations PostgreSQL
-        run: npm run check:postgres-migrations
-
-      - name: Bloquear promoção enquanto houver dependência do Supabase
+      - name: Bloquear a virada se o código ainda depender do Supabase
         run: npm run check:postgres-cutover
 
-      - name: Validar fonte, testes, lint e build
+      - name: Instalar dependências
+        run: |
+          npm ci
+          npm --prefix services/core-api ci --ignore-scripts
+
+      - name: Validar migrations, código e testes
         run: npm run check
 
-      - name: Criar branch imutável de release
-        id: release
-        env:
-          RELEASE_SHA: ${{ inputs.release_sha }}
-        run: |
-          release_branch="release/${RELEASE_SHA:0:12}"
-          existing="$(git ls-remote --heads origin "refs/heads/$release_branch" | awk '{print $1}')"
-          if [ -n "$existing" ] && [ "$existing" != "$RELEASE_SHA" ]; then
-            echo "A branch $release_branch já aponta para outro commit; liberação interrompida." >&2
-            exit 1
-          fi
-          if [ -z "$existing" ]; then
-            git push origin "$RELEASE_SHA:refs/heads/$release_branch"
-          fi
-          echo "branch=$release_branch" >> "$GITHUB_OUTPUT"
-
-      - name: Abrir ou atualizar pull request de produção
+  prepare-production-pr:
+    needs: verify-release
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-approval
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Abrir a revisão de produção para o SHA validado
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
-          RELEASE_BRANCH: ${{ steps.release.outputs.branch }}
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_VERSION: ${{ inputs.release_version }}
         with:
           script: |
-            const { owner, repo } = context.repo;
-            const head = `${owner}:${process.env.RELEASE_BRANCH}`;
-            const title = `release: versão ${process.env.RELEASE_VERSION}`;
-            const body = [
-              `Commit homologado: \`${process.env.RELEASE_SHA}\`.`,
-              '',
-              'Antes de mesclar em `main`, confirme:',
-              '- CI verde e homologação concluída em DEV;',
-              '- revisão das migrations PostgreSQL compatíveis;',
-              '- backup recuperável de `anjolav_main`;',
-              '- nenhum dado de DEV será copiado para MAIN;',
-              '- smoke test e plano de rollback documentados.',
-              '',
-              'A PR é criada a partir de uma branch imutável de release. Mesclar esta PR promove somente código versionado; a aplicação de migrations e o deploy de produção continuam etapas explícitas e auditáveis.'
-            ].join('\n');
+            const repo = context.repo;
+            const sha = process.env.RELEASE_SHA;
+            const { data: dev } = await github.rest.repos.getBranch({ ...repo, branch: 'dev' });
+            if (dev.commit.sha !== sha) throw new Error('Dev mudou durante a validação. Homologue a nova revisão.');
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `main...${sha}` });
+            if (comparison.status !== 'ahead') throw new Error('A base de main mudou. Atualize dev e valide novamente.');
 
-            const { data: openPulls } = await github.rest.pulls.list({
-              owner,
-              repo,
-              state: 'open',
-              head,
-              base: 'main',
-            });
-
-            if (openPulls.length > 0) {
-              await github.rest.pulls.update({
-                owner,
-                repo,
-                pull_number: openPulls[0].number,
-                title,
-                body,
-              });
-              core.summary.addRaw(`PR de produção já existente: #${openPulls[0].number}`).write();
-            } else {
-              const { data: pull } = await github.rest.pulls.create({
-                owner,
-                repo,
-                title,
-                head: process.env.RELEASE_BRANCH,
-                base: 'main',
-                body,
-              });
-              core.summary.addRaw(`PR de produção criada: #${pull.number}`).write();
+            const branch = `release/${sha}`;
+            const ref = `heads/${branch}`;
+            let existing;
+            try {
+              ({ data: existing } = await github.rest.git.getRef({ ...repo, ref }));
+            } catch (error) {
+              if (error.status !== 404) throw error;
             }
+            if (existing && existing.object.sha !== sha) throw new Error('A branch da release aponta para outra revisão.');
+            if (!existing) await github.rest.git.createRef({ ...repo, ref: `refs/${ref}`, sha });
+
+            const title = `Release AnjoLav ${process.env.RELEASE_VERSION}`;
+            const body = [
+              `Revisão homologada em DEV: \`${sha}\`.`,
+              '',
+              '- [ ] Confirmar a versão em execução no DEV.',
+              '- [ ] Confirmar backup, sincronização dos dados de origem e plano de reversão.',
+              '- [ ] Aplicar em MAIN as migrations e publicar o artefato da revisão homologada.',
+              '- [ ] Verificar os fluxos críticos após a publicação.',
+              '',
+              `Validação: ${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}.`,
+            ].join('\n');
+            const { data: open } = await github.rest.pulls.list({ ...repo, state: 'open', head: `${repo.owner}:${branch}`, base: 'main' });
+            const { data: pull } = open.length
+              ? await github.rest.pulls.update({ ...repo, pull_number: open[0].number, title, body })
+              : await github.rest.pulls.create({ ...repo, head: branch, base: 'main', title, body, draft: true });
+            await core.summary.addLink(`Revisão de produção #${pull.number}`, pull.html_url).write();
