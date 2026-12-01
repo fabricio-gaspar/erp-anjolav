@@ -149,6 +149,7 @@ function localFileRequest(request, config) {
 export function createApiServer({ auth, customers, pdv = null, catalog = null, files = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
+  const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
   let activeFileReads = 0;
 
   return http.createServer(async (request, response) => {
@@ -195,6 +196,23 @@ export function createApiServer({ auth, customers, pdv = null, catalog = null, f
         json(response, 200, { data: { ok: true } }, { "set-cookie": refreshCookie(null, config, 0) });
       } else if (key === "GET /v1/auth/context") {
         json(response, 200, { data: await auth.context(bearer(request)) });
+      } else if (key === "POST /v1/admin/activation-links") {
+        if (!config.adminActivationEnabled) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const accessToken = bearer(request);
+        if (adminActivationRate(`issue:${meta.ip || "unknown"}`)) throw new ApiError(429, "too_many_attempts", "Tente novamente mais tarde.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.keys(payload).length !== 2 || !Object.hasOwn(payload,"tenantId") || !Object.hasOwn(payload,"targetUserId")) {
+          throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
+        }
+        json(response, 201, { data: await auth.issueAdminActivation({ accessToken, tenantId: payload.tenantId, targetUserId: payload.targetUserId }) });
+      } else if (key === "POST /v1/auth/admin-activation/consume") {
+        if (!config.adminActivationEnabled) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        if (adminActivationRate(`consume:${meta.ip || "unknown"}`)) throw new ApiError(429, "too_many_attempts", "Tente novamente mais tarde.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.keys(payload).length !== 2 || !Object.hasOwn(payload,"token") || !Object.hasOwn(payload,"password")) {
+          throw new ApiError(400, "invalid_request", "Parâmetros inválidos.");
+        }
+        authenticationResponse(response, 200, await auth.consumeAdminActivation({ token: payload.token, password: payload.password, request: meta }), config, { clearRefresh: true });
       } else if (key === "POST /v1/customers/search") {
         const accessToken = bearer(request);
         const payload = await body(request, config.requestBodyLimitBytes);
@@ -322,7 +340,7 @@ export function createApiServer({ auth, customers, pdv = null, catalog = null, f
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/"))
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

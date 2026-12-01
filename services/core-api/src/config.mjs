@@ -67,6 +67,8 @@ export function loadConfig(environment = process.env) {
 
   const pdvEnabled = boolean(environment.ANJOLAV_PDV_ENABLED, false, "ANJOLAV_PDV_ENABLED");
   if (pdvEnabled && appEnvironment === "production") fail("O PDV em migração não está habilitado para produção.");
+  const adminActivationEnabled = boolean(environment.ANJOLAV_ADMIN_ACTIVATION_ENABLED, false, "ANJOLAV_ADMIN_ACTIVATION_ENABLED");
+  if (adminActivationEnabled && appEnvironment === "production") fail("Ativação administrativa ainda não está habilitada em produção.");
 
   const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
   if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
@@ -87,6 +89,15 @@ export function loadConfig(environment = process.env) {
   if (!/^postgres(?:ql)?:\/\//i.test(databaseUrl)) fail("DATABASE_URL deve usar PostgreSQL.");
 
   const appOrigin = origin(environment.APP_ORIGIN || "http://localhost:5173", "APP_ORIGIN");
+  let adminActivationPage = null;
+  if (adminActivationEnabled) {
+    try {
+      const page = new URL(environment.ANJOLAV_ADMIN_ACTIVATION_PAGE_URL);
+      const local = page.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(page.hostname);
+      if ((page.protocol !== "https:" && !local) || page.origin !== appOrigin || page.username || page.password || page.search || page.hash) throw new Error();
+      adminActivationPage = page.href;
+    } catch { fail("ANJOLAV_ADMIN_ACTIVATION_PAGE_URL deve ser da origem do app, HTTPS ou localhost, sem query/fragmento."); }
+  }
   const cookieSecure = boolean(environment.COOKIE_SECURE, appEnvironment === "production", "COOKIE_SECURE");
   if (appEnvironment === "production" && !cookieSecure) fail("produção exige COOKIE_SECURE=true.");
   if (cookieSecure && appOrigin.startsWith("http://")) fail("COOKIE_SECURE exige APP_ORIGIN HTTPS.");
@@ -116,6 +127,8 @@ export function loadConfig(environment = process.env) {
   return Object.freeze({
     appEnvironment,
     appOrigin,
+    adminActivationEnabled,
+    adminActivationPage,
     catalogReadEnabled,
     pdvEnabled,
     authTokenDelivery: deliveryMode,

@@ -13,6 +13,7 @@ import {
 import { rejectAfterCommit, withTransaction } from "./database.mjs";
 import { randomUUID } from "node:crypto";
 import { isSupportedLegacyBcrypt } from "./legacy-bcrypt-policy.mjs";
+import { checkAdminActivationSecurity } from "./admin-activation-security.mjs";
 
 const ACCESS_AUDIENCE = "anjolav-api";
 const ACCESS_TTL_SECONDS = 15 * 60;
@@ -20,6 +21,7 @@ const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const CHALLENGE_TTL_SECONDS = 5 * 60;
 const RESET_TTL_SECONDS = 30 * 60;
 const ACTIVATION_TTL_SECONDS = 72 * 60 * 60;
+const ADMIN_ACTIVATION_TTL_SECONDS = 30 * 60;
 const GENERIC_LOGIN_ERROR = "Não foi possível entrar com as credenciais informadas.";
 
 export class ApiError extends Error {
@@ -613,12 +615,90 @@ export function createAuthService({ pool, config, logger = console, clock = () =
     });
   }
 
+  async function hasNoPriorCredentials(client, accountId) {
+    const { rows } = await client.query(`select password_changed_at is null as no_password_history,
+      not exists(select 1 from app_auth.mfa_totp_factors f where f.account_id=a.id and f.revoked_at is null) as no_mfa,
+      not exists(select 1 from app_auth.refresh_tokens r where r.account_id=a.id and r.revoked_at is null and r.expires_at>now()) as no_session
+      from app_auth.accounts a where a.id=$1`, [accountId]);
+    return rows.length === 1 && rows[0].no_password_history === true && rows[0].no_mfa === true && rows[0].no_session === true;
+  }
+
+  const activationSecurityUnavailable = () => new ApiError(503, "activation_security_unavailable", "Ativação indisponível.");
+
+  async function issueAdminActivation({ accessToken, tenantId, targetUserId }) {
+    if (!config.adminActivationEnabled || !config.adminActivationPage) throw new ApiError(503, "activation_unavailable", "Ativação indisponível.");
+    asUuid(tenantId); asUuid(targetUserId);
+    return authenticate(accessToken, async ({ account: actor, client }) => {
+      await checkAdminActivationSecurity(client, activationSecurityUnavailable);
+      let scope = await client.query("select private.anjolav_activation_scope($1::uuid,$2::uuid,$3::uuid,'issue') as allowed", [tenantId, targetUserId, actor.id]);
+      if (scope.rows.length !== 1 || scope.rows[0].allowed !== true) throw new ApiError(403, "activation_forbidden", "Ativação não autorizada.");
+      const target = await getAccount(client, targetUserId, { lock: true });
+      if (!target || target.account_status !== "active" || !target.must_activate || target.password_hash !== null ||
+          !await hasNoPriorCredentials(client, target.id)) {
+        throw new ApiError(403, "activation_forbidden", "Ativação não autorizada.");
+      }
+      // Recheck after acquiring the target account lock, immediately before issue.
+      scope = await client.query("select private.anjolav_activation_scope($1::uuid,$2::uuid,$3::uuid,'issue') as allowed", [tenantId, targetUserId, actor.id]);
+      if (scope.rows.length !== 1 || scope.rows[0].allowed !== true) throw new ApiError(403, "activation_forbidden", "Ativação não autorizada.");
+      const rawToken = opaqueToken(32);
+      const expiresAt = new Date(clock().getTime() + ADMIN_ACTIVATION_TTL_SECONDS * 1_000);
+      await client.query("update app_auth.admin_activation_tokens set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      await client.query("update app_auth.activation_tokens set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      await client.query("update app_auth.password_reset_tokens set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      const issued = await client.query(`insert into app_auth.admin_activation_tokens(account_id,tenant_id,issuer_id,target_session_version,token_hash,expires_at)
+        values ($1,$2,$3,$4,$5,$6) returning id`, [target.id, tenantId, actor.id, target.session_version, tokenHash(rawToken, config.authTokenPepper), expiresAt]);
+      if (issued.rows.length !== 1) throw new ApiError(503, "activation_unavailable", "Ativação indisponível.");
+      await client.query("insert into app_auth.admin_activation_audit(token_id,tenant_id,issuer_id,target_id,event) values ($1,$2,$3,$4,'issued')", [issued.rows[0].id, tenantId, actor.id, target.id]);
+      const url = new URL(config.adminActivationPage);
+      url.hash = new URLSearchParams({ action: "admin-activate", token: rawToken }).toString();
+      return { activationUrl: url.href, expiresAt: expiresAt.toISOString() };
+    });
+  }
+
+  async function consumeAdminActivation({ token, password, request }) {
+    if (!config.adminActivationEnabled) throw new ApiError(503, "activation_unavailable", "Ativação indisponível.");
+    const invalid = () => new ApiError(400, "invalid_token", "Link de segurança inválido ou expirado.");
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw invalid();
+    const passwordHash = await hashPassword(validatePassword(password));
+    return withTransaction(pool, config, async (client) => {
+      await checkAdminActivationSecurity(client, activationSecurityUnavailable);
+      const hash = tokenHash(token, config.authTokenPepper);
+      const lookup = await client.query("select account_id from app_auth.admin_activation_tokens where token_hash=$1", [hash]);
+      const target = lookup.rows.length === 1 ? await getAccount(client, lookup.rows[0].account_id, { lock: true }) : null;
+      if (!target) throw invalid();
+      const { rows } = await client.query(`select id,account_id,tenant_id,issuer_id,target_session_version,expires_at,consumed_at
+        from app_auth.admin_activation_tokens where token_hash=$1 and account_id=$2 for update`, [hash, target.id]);
+      const row = rows.length === 1 ? rows[0] : null;
+      if (!row || row.consumed_at || new Date(row.expires_at) <= clock() || target.account_status !== "active" ||
+          !target.must_activate || target.password_hash !== null || row.target_session_version !== target.session_version ||
+          !await hasNoPriorCredentials(client, target.id)) throw invalid();
+      // The one-time token establishes the target identity for this transaction;
+      // no caller-supplied tenant or target is accepted at consumption.
+      await setClaims(client, target, { aal: "aal1" });
+      const scope = await client.query("select private.anjolav_activation_scope($1::uuid,$2::uuid,null,'consume') as allowed", [row.tenant_id, target.id]);
+      if (scope.rows.length !== 1 || scope.rows[0].allowed !== true) throw invalid();
+      await client.query("update app_auth.admin_activation_tokens set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      await client.query(`update app_auth.accounts set password_hash=$2,password_changed_at=now(),must_activate=false,
+        session_version=session_version+1 where id=$1`, [target.id, passwordHash]);
+      await client.query("update app_auth.mfa_challenges set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      await client.query("update app_auth.refresh_tokens set revoked_at=now() where account_id=$1 and revoked_at is null", [target.id]);
+      await client.query("update app_auth.password_reset_tokens set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      await client.query("update app_auth.activation_tokens set consumed_at=now() where account_id=$1 and consumed_at is null", [target.id]);
+      await client.query("insert into app_auth.admin_activation_audit(token_id,tenant_id,issuer_id,target_id,event) values ($1,$2,$3,$4,'consumed')", [row.id, row.tenant_id, row.issuer_id, target.id]);
+      const result = await finishAuthentication(client, { ...target, must_activate: false, session_version: target.session_version + 1 }, request);
+      await recordEvent(client, { accountId: target.id, event: "activation", success: true, request });
+      return result;
+    });
+  }
+
   return {
     activate,
     authenticate,
     changePassword,
     context,
     issueActivationToken,
+    issueAdminActivation,
+    consumeAdminActivation,
     login,
     logout,
     refresh,
