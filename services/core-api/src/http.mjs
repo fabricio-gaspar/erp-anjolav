@@ -146,7 +146,7 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, customers, pdv = null, production = null, catalog = null, files = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, pdv = null, production = null, catalog = null, files = null, stock = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
@@ -250,6 +250,15 @@ export function createApiServer({ auth, customers, pdv = null, production = null
           "POST /v1/production/stages": production.stages, "POST /v1/production/advance": production.advance,
           "POST /v1/production/position": production.position };
         json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
+      } else if (["POST /v1/stock/search", "POST /v1/stock/history", "POST /v1/stock/movements"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!stock) throw new ApiError(503, "stock_unavailable", "Estoque indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const writing = key === "POST /v1/stock/movements";
+        const allowed = new Set(writing ? ["tenantId", "area", "productId", "locationId", "type", "quantity", "reason", "idempotencyKey"] : ["tenantId", "area", "term", "page", "pageSize"]);
+        if (Object.keys(payload).some((name) => !allowed.has(name))) throw new ApiError(400, "invalid_request", "Parâmetros de estoque inválidos.");
+        const handler = writing ? stock.move : key === "POST /v1/stock/history" ? stock.history : stock.list;
+        json(response, 200, { data: await handler({ ...payload, accessToken }) });
       } else if (["POST /v1/catalog/products/search", "POST /v1/catalog/services/search", "POST /v1/catalog/products/get"].includes(key)) {
         const accessToken = bearer(request);
         if (!catalog) throw new ApiError(503, "catalog_unavailable", "Catálogo indisponível.");
@@ -348,7 +357,7 @@ export function createApiServer({ auth, customers, pdv = null, production = null
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/production/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

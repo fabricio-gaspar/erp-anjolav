@@ -1,6 +1,7 @@
 import process from "node:process";
 import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
+import { createStockService } from "./stock-service.mjs";
 import { createPdvService } from "./pdv-service.mjs";
 import { createProductionService } from "./production-service.mjs";
 import { createCustomerService } from "./customer-service.mjs";
@@ -15,6 +16,7 @@ const config = loadConfig();
 const pool = createPool(config);
 const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
+const stock = config.stockEnabled ? createStockService({ authService: auth }) : null;
 const pdv = config.pdvEnabled ? createPdvService({ authService: auth }) : null;
 const production = config.productionFlowEnabled ? createProductionService({ authService: auth }) : null;
 const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
@@ -25,7 +27,7 @@ const files = config.privateFilesEnabled
       directory: config.privateFilesDirectory, maxObjectBytes: 8 * 1024 * 1024,
     }) })
   : null;
-const server = createApiServer({ auth, customers, pdv, production, catalog, files, config, pool });
+const server = createApiServer({ auth, customers, pdv, production, catalog, files, stock, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

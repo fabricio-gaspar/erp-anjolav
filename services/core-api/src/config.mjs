@@ -65,6 +65,9 @@ export function loadConfig(environment = process.env) {
     fail("ANJOLAV_APP_ENV deve ser development, test ou production.");
   }
 
+  const stockEnabled = boolean(environment.ANJOLAV_STOCK_ENABLED, false, "ANJOLAV_STOCK_ENABLED");
+  if (stockEnabled && appEnvironment === "production") fail("O estoque em migração não está habilitado para produção.");
+
   const pdvEnabled = boolean(environment.ANJOLAV_PDV_ENABLED, false, "ANJOLAV_PDV_ENABLED");
   if (pdvEnabled && appEnvironment === "production") fail("O PDV em migração não está habilitado para produção.");
   const adminActivationEnabled = boolean(environment.ANJOLAV_ADMIN_ACTIVATION_ENABLED, false, "ANJOLAV_ADMIN_ACTIVATION_ENABLED");
@@ -134,6 +137,7 @@ export function loadConfig(environment = process.env) {
     adminActivationPage,
     catalogReadEnabled,
     pdvEnabled,
+    stockEnabled,
     productionFlowEnabled,
     authTokenDelivery: deliveryMode,
     authTokenPepper: requiredSecret(environment, "AUTH_TOKEN_PEPPER"),
