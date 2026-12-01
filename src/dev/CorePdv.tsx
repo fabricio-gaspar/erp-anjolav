@@ -1,6 +1,6 @@
 import { CoreDevBrand } from "./CoreDevBrand";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Navigate, Link } from "react-router-dom";
+import { createPath, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PdvCustomerSearchField } from "@/components/caixa/PdvCustomerSearchField";
@@ -11,8 +11,9 @@ import { CorePdvPaymentFields, newPaymentDraft, parsePaymentDrafts, type Payment
 import { CorePdvCartItem, newCartRow, type PdvCartRow } from "./CorePdvCartItem";
 import { corePdvQueueChannel, enqueueCorePdv, listCorePdvQueue, removeConfirmedCorePdv, syncCorePdvQueue, type QueueEntry } from "@/lib/corePdvQueue";
 import type { PdvSaleRequest } from "@/lib/pdvSale";
+import { getCanonicalPdvPath, getPdvFrontPath } from "@/lib/authorization";
 import { useCoreAuth } from "./CoreAuthProvider";
-import { coreStockEnabled, coreFilesEnabled } from "./coreDevMode";
+import { coreCustomerDirectoryEnabled, coreFilesEnabled, coreProductionEnabled, coreStockEnabled } from "./coreDevMode";
 import { CorePdvAttachmentPanel } from "./CorePdvAttachmentPanel";
 import "@/styles/pdv-layout.css";
 import "@/styles/pdv-cashier.css";
@@ -24,9 +25,12 @@ const loadPending = () => { try { return sessionStorage.getItem(pendingKey) === 
 const setPending = (v: boolean): boolean => { try { if (v) sessionStorage.setItem(pendingKey, "1"); else sessionStorage.removeItem(pendingKey); return true; } catch { return false; } };
 const field = "block w-full rounded border bg-background p-2 text-sm";
 
-function PdvContent({ tenantId }: { tenantId: string }) {
+function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearchArea }) {
   const auth = useCoreAuth();
-  const [area, setArea] = useState<CustomerSearchArea>("residencial");
+  const { search, hash } = useLocation();
+  const navigate = useNavigate();
+  const pdvPath = getCanonicalPdvPath(area);
+  const moduleNavigation = { state: { pdvReturnTo: createPath({ pathname: `${pdvPath}/rol`, search, hash }) } };
   const scope = { tenantId, area };
   const [busy, setBusy] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(pdvBrowserOnline);
@@ -136,9 +140,6 @@ function PdvContent({ tenantId }: { tenantId: string }) {
       setError(caught instanceof Error ? caught.message : "Operação indisponível.");
     } finally { lock.current = false; setBusy(false); }
   }
-  function changeArea(value: CustomerSearchArea) {
-    setArea(value); setAcceptServerPricing(false); setPayments([newPaymentDraft()]); setCashId(""); setCashRegisters([]); setCashLoading(true); setCustomers([]); setCustomer(null); setProducts([]); setCart([]); setOrders([]); setNext(null); setSelected(null); setItems([]); setNextItem(null); setNotice(""); setError("");
-  }
   async function searchOrders(cursor?: Cursor) {
     const q = cursor ? searchedTerm : term.trim();
     if (q.length < 2) throw new Error("Digite ao menos dois caracteres do ROL ou cliente.");
@@ -212,8 +213,24 @@ function PdvContent({ tenantId }: { tenantId: string }) {
 
   return <main className="pdv-app-shell mx-auto max-w-5xl space-y-5 p-5 text-foreground">
     <CoreDevBrand />
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">PDV — DEV</h1><p className="text-sm text-muted-foreground">Atendimento pela API própria, sujeito às permissões e à disponibilidade do ambiente.</p></div><div className="flex gap-2"><Button asChild variant="outline"><Link to="/pdv/clientes/busca">Clientes</Link></Button>{coreStockEnabled() && <Button asChild variant="outline"><Link to={area === "industrial" ? "/pdv/industrial/estoque" : "/pdv/domestico/estoque"}>Estoque</Link></Button>}<Button variant="outline" disabled={busy || auth.busy} onClick={() => void run(auth.logout)}>Sair</Button></div></header>
-    <label className="block max-w-xs text-sm font-medium">Operação<select className={field} value={area} disabled={busy} onChange={event => changeArea(event.target.value as CustomerSearchArea)}><option value="residencial">Residencial</option><option value="industrial">Industrial</option></select></label>
+    <header className="space-y-3">
+      <div><h1 className="text-2xl font-bold">PDV {area === "industrial" ? "Industrial" : "Doméstico"} — DEV</h1><p className="text-sm text-muted-foreground">Atendimento pela API própria, sujeito às permissões e à disponibilidade do ambiente.</p></div>
+      <nav aria-label="Navegação do PDV" className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={busy} onClick={() => navigate(getPdvFrontPath(area))}>Voltar ao painel</Button>
+        {coreCustomerDirectoryEnabled() && <Button variant="outline" disabled={busy} onClick={() => navigate(`${pdvPath}/clientes`, moduleNavigation)}>Clientes</Button>}
+        {coreProductionEnabled() && <Button variant="outline" disabled={busy} onClick={() => navigate(`${pdvPath}/producao`, moduleNavigation)}>Produção</Button>}
+        {coreStockEnabled() && <Button variant="outline" disabled={busy} onClick={() => navigate(`${pdvPath}/estoque`, moduleNavigation)}>Estoque</Button>}
+        <Button variant="outline" disabled={busy || auth.busy} onClick={() => void run(auth.logout)}>Sair</Button>
+      </nav>
+    </header>
+    <label className="block max-w-xs text-sm font-medium">
+      Operação
+      <select className={field} value={area} disabled={busy}
+        onChange={event => navigate(getCanonicalPdvPath(event.target.value === "industrial" ? "industrial" : "residencial"))}>
+        <option value="residencial">Doméstico</option>
+        <option value="industrial">Industrial</option>
+      </select>
+    </label>
     {!browserOnline && <p role="status" className="rounded border border-amber-600 p-3">Sem conexão detectada. Pagamentos e baixas estão bloqueados. Se a fila estiver autorizada, o atendimento pode ser salvo como pendente, sem criar um ROL.</p>}
     {error && <p role="alert" className="rounded border border-destructive p-3 text-destructive">{error}</p>}
     {notice && <p role="status" className="rounded border p-3">{notice}</p>}
@@ -248,11 +265,11 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   </main>;
 }
 
-export default function CorePdv() {
+export default function CorePdv({ area }: { area: CustomerSearchArea }) {
   const auth = useCoreAuth();
   if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
   if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
   const tenantId = auth.state.context?.securityContext.tenantId;
   if (typeof tenantId !== "string" || !uuid.test(tenantId)) return <main role="alert">Empresa indisponível. PDV bloqueado.</main>;
-  return <PdvContent key={auth.state.cacheScope} tenantId={tenantId} />;
+  return <PdvContent key={`${auth.state.cacheScope}:${area}`} tenantId={tenantId} area={area} />;
 }

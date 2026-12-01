@@ -43,7 +43,8 @@ export function coreDevOrigin(): string {
 export const coreAdminActivationEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
   import.meta.env.VITE_DEV_ADMIN_ACTIVATION === "core" && localFilesOriginAllowed();
 
-// A stock client can only exist inside the opted-in core-only DEV entry.
+export const corePdvEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PDV === "core";
+export const coreCustomerDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_CUSTOMERS === "core";
 export const coreStockEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_STOCK === "core";
 export const coreDbAttachmentsEnabled = () => coreFilesEnabled() && import.meta.env.VITE_DEV_DB_ATTACHMENTS === "core";
 export const coreProductionEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PRODUCTION === "core";

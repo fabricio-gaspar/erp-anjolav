@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { checkDatabaseReadiness } from "./database.mjs";
 import http from "node:http";
 import net from "node:net";
 import { ApiError } from "./auth-service.mjs";
@@ -189,7 +190,7 @@ export function createApiServer({ auth, customers, customerDetails = null, custo
       if (key === "GET /healthz") {
         json(response, 200, { status: "ok" });
       } else if (key === "GET /readyz") {
-        await pool.query("select 1");
+        await checkDatabaseReadiness(pool, config);
         json(response, 200, { status: "ready" });
       } else if (key === "POST /v1/auth/login") {
         const payload = await body(request, config.requestBodyLimitBytes);

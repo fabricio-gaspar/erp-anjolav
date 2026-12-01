@@ -193,9 +193,14 @@ test("Caddy HTTPS em socket Unix: sessão, origem, RLS, empresa e integridade", 
       assert.equal(rls.rows[0].role, "anjolav_api");
       assert.equal(rls.rows[0].clients, true);
       assert.equal(rls.rows[0].terms, true);
+      // Resolve the storage relation via the catalog so this check does not
+      // require granting USAGE on the storage schema to the API role.
       const fileRls = await probe.query(`select row_security_active('public.ordem_anexos'::regclass) as attachments,
-        row_security_active('storage.objects'::regclass) as storage`);
-      assert.deepEqual(fileRls.rows[0], { attachments: true, storage: true });
+        row_security_active(c.oid) as storage,
+        has_any_column_privilege(current_user, c.oid, 'SELECT') as direct_storage_read
+        from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+        where n.nspname='storage' and c.relname='objects'`);
+      assert.deepEqual(fileRls.rows[0], { attachments: true, storage: true, direct_storage_read: false });
       if (env.catalog) assert.equal(rls.rows[0].products, true);
       const claims = JSON.stringify({ sub: fixture.actor, role: "authenticated", aal: "aal1" });
       for (const [key, value] of [["request.jwt.claim.sub", fixture.actor], ["request.jwt.claim.role", "authenticated"],
@@ -272,7 +277,7 @@ test("Caddy HTTPS em socket Unix: sessão, origem, RLS, empresa e integridade", 
     const snippetPath = new URL("../../../infrastructure/caddy/dev-anexos.snippet.caddy", import.meta.url);
     const snippet = await readDiskFile(snippetPath, "utf8");
     const upstream = "unix//run/anjolav-dev-api/api.sock";
-    assert.equal(snippet.split(upstream).length - 1, 2, "Snippet DEV mudou; revise a adaptação do socket.");
+    assert.equal(snippet.split(upstream).length - 1, 3, "Snippet DEV mudou; revise a adaptação do socket.");
     const adapted = snippet.replaceAll(upstream, `unix/${apiSocket}`);
     const caddyFile = path.join(tempDir, "Caddyfile");
     await writeFile(caddyFile, `{\n  admin off\n  auto_https off\n  servers {\n    protocols h1\n  }\n}\n${adapted}\nhttps://dev.anjolav.wfdigital.com.br {\n  bind unix/${ingressSocket}\n  tls ${certificate} ${key}\n  import anjolav_dev_private_api\n}\n`, { mode: 0o600, flag: "wx" });
@@ -345,19 +350,24 @@ test("Caddy HTTPS em socket Unix: sessão, origem, RLS, empresa e integridade", 
     assert.match(permitted.headers["cache-control"], /no-store/);
     assert.deepEqual(permitted.bytes, bytes);
     assert.equal(createHash("sha256").update(permitted.bytes).digest("hex"), fileEntry.sha256);
-    for (const rejected of [
-      await exchange({ ...fileRequest, token: limited.token }),
-      await exchange({ ...fileRequest, token: other.token }),
-      await exchange({ ...fileRequest, token, requestOrigin: "https://outro.example" }),
-      await exchange({ ...fileRequest, token, requestOrigin: null }),
-      await exchange({ ...fileRequest, token, host: "outro.example" }),
-      await exchange({ ...fileRequest, token, direct: true }),
-      await exchange({ route: "/v1/pdv/orders/create", token, payload: {} }),
-      await exchange({ route: "/v1/files/read", token, payload: { bucket: "delivery-evidence", path: fileEntry.path } }),
+    for (const [condition, request] of [
+      ["módulo não autorizado", { ...fileRequest, token: limited.token }],
+      ["outra empresa", { ...fileRequest, token: other.token }],
+      ["origem incorreta", { ...fileRequest, token, requestOrigin: "https://outro.example" }],
+      ["origem ausente", { ...fileRequest, token, requestOrigin: null }],
+      ["acesso direto ao socket", { ...fileRequest, token, direct: true }],
+      ["rota fora do proxy", { route: "/v1/pdv/orders/create", token, payload: {} }],
+      ["bucket fora do proxy", { route: "/v1/files/read", token, payload: { bucket: "delivery-evidence", path: fileEntry.path } }],
     ]) {
-      assert.notEqual(rejected.status, 200);
-      assert.equal(rejected.bytes.includes(bytes), false);
+      const rejected = await exchange(request);
+      assert.notEqual(rejected.status, 200, condition);
+      assert.equal(rejected.bytes.includes(bytes), false, condition);
     }
+    // Caddy may respond with an empty 200 when no site matches Host. Prove
+    // the request never reaches the API or returns any object bytes.
+    const wrongHost = await exchange({ ...fileRequest, token, host: "outro.example" });
+    assert.equal(wrongHost.headers["x-request-id"], undefined);
+    assert.equal(wrongHost.bytes.includes(bytes), false);
     assert.equal((await exchange({ ...fileRequest, token: other.token })).status, 403);
     assert.equal((await exchange({ ...fileRequest, token, requestOrigin: "https://outro.example",
       extraHeaders: { "x-anjolav-dev-proxy": "caddy-uds-v1", "x-forwarded-host": "dev.anjolav.wfdigital.com.br" } })).status, 403);

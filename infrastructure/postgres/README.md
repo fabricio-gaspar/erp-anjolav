@@ -45,6 +45,13 @@ sem backup recuperável e uma janela de manutenção aprovada.
 - O Hostinger mantém backups automáticos semanais fora da VPS. Isso complementa,
   mas não substitui, o backup lógico diário e o ensaio de restauração.
 
+Para comparar o conteúdo após a restauração final, configure as URLs privadas
+`ANJOLAV_SOURCE_DATABASE_URL` e `ANJOLAV_DESTINATION_DATABASE_URL` e execute
+`node scripts/postgres/compare-data-snapshots.mjs` com as gravações suspensas.
+O relatório identifica tabelas divergentes por colunas ou conteúdo sem imprimir
+registros. Ele cobre tabelas `public`, `private` e metadados de armazenamento.
+Valide contas, sessões, permissões e arquivos separadamente.
+
 ## Migrations de aplicação
 
 Execute migrations apenas de um ambiente confiável, com uma URL de banco que não

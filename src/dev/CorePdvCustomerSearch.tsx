@@ -57,6 +57,7 @@ function SearchContent({ actorId, tenantId }: { actorId: string; tenantId: strin
       </div>
     </section>
     <div className="flex flex-wrap gap-2 pt-20">
+      <Button asChild variant="outline"><Link to="/dev/inicio">Voltar ao início</Link></Button>
       {coreAdminActivationEnabled() && auth.state.context?.securityContext.isAdmin === true && <Button asChild variant="outline"><Link to="/admin/ativacoes">Ativar conta</Link></Button>}
       <Button variant="outline" disabled={auth.busy} onClick={async () => {
         setLogoutError(null);

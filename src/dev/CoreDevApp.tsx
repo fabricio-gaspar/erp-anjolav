@@ -1,17 +1,20 @@
-import { useState } from "react";
-import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+import { Fragment, useState } from "react";
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, type Location } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { MfaCodeInput } from "@/components/auth/MfaCodeInput";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { getCanonicalPdvPath, getPdvFrontPath, type PdvArea } from "@/lib/authorization";
+import { getLoginPath, getLoginPdvSector } from "@/lib/loginRouting";
+import { getPdvReturnNavigation } from "@/lib/pdvNavigation";
 import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
 import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAdminActivationEnabled, coreDevOrigin, coreFilesEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
 import CoreStock from "./CoreStock";
 import CoreProduction from "./CoreProduction";
@@ -19,10 +22,34 @@ import CoreOrderAttachments from "./CoreOrderAttachments";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
 import type { ActivationSecret } from "./adminActivationFragment";
 
+const pdvAreas = [
+  { area: "residencial", label: "Doméstico" },
+  { area: "industrial", label: "Industrial" },
+] as const;
+
+function coreLoginDestination(location: Location) {
+  const from = location.state?.from as Partial<Location> | undefined;
+  if (typeof from?.pathname === "string" && /^\/(?!\/)[^\\]*$/.test(from.pathname)) {
+    return {
+      pathname: from.pathname,
+      search: typeof from.search === "string" ? from.search : "",
+      hash: typeof from.hash === "string" ? from.hash : "",
+      state: from.state,
+    };
+  }
+  const sector = getLoginPdvSector(location.pathname, location.search);
+  return {
+    pathname: sector ? getPdvFrontPath(sector === "industrial" ? "industrial" : "residencial")
+      : location.pathname === "/login/pdv" ? "/pdv/painel" : "/dev/inicio",
+  };
+}
+
 function CoreLogin() {
   const auth = useCoreAuth();
-  if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  if (auth.state.phase === "authenticated") return <Navigate to="/" replace />;
+  const location = useLocation();
+  const { state, ...destination } = coreLoginDestination(location);
+  if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace state={{ from: { ...destination, state } }} />;
+  if (auth.state.phase === "authenticated") return <Navigate to={destination} state={state} replace />;
   return <LoginForm
     signIn={async (login, password) => {
       try { await auth.login(login, password); return { error: null }; }
@@ -37,12 +64,13 @@ function CoreLogin() {
 
 function CoreMfa() {
   const auth = useCoreAuth();
+  const location = useLocation();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
-  if (auth.state.phase === "authenticated") return <Navigate to="/" replace />;
+  const { state, ...destination } = coreLoginDestination(location);
+  if (auth.state.phase === "authenticated") return <Navigate to={destination} state={state} replace />;
   const challenge = auth.state.challenge;
-  if (!challenge) return <Navigate to="/login" replace />;
+  if (!challenge) return <Navigate to={getLoginPath(destination.pathname)} state={location.state} replace />;
   return <AuthShell badge="Verificação adicional" title="Confirme que é você" subtitle="Use seu aplicativo autenticador para concluir o acesso.">
     <div className="space-y-5">
       {error && <Alert variant="destructive"><AlertTitle>Não foi possível confirmar</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
@@ -70,28 +98,62 @@ function CoreMfa() {
   </AuthShell>;
 }
 
-function CoreEntry() {
+function CoreAuthenticatedRoutes() {
   const auth = useCoreAuth();
-  if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
-  if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  return <Navigate to={import.meta.env.VITE_DEV_PDV === "core" ? "/pdv/dev" : coreStockEnabled() ? "/residencial/estoque" : coreFilesEnabled() ? "/dev/anexos" : "/pdv/clientes/busca"} replace />;
+  const location = useLocation();
+  if (auth.state.phase === "signed_out") return <Navigate to={getLoginPath(location.pathname)} state={{ from: location }} replace />;
+  if (auth.state.phase === "challenge") return <Navigate to="/mfa" state={{ from: location }} replace />;
+  return <Outlet />;
 }
 
-function CoreProtectedRoute() {
+function CoreRedirect({ to }: { to: string }) {
+  const { search, hash, state } = useLocation();
+  return <Navigate to={{ pathname: to, search, hash }} state={state} replace />;
+}
+
+function CoreProductionRedirect({ area }: { area: PdvArea }) {
+  const { search, hash, state } = useLocation();
+  return <Navigate to={{ pathname: "/dev/producao", search, hash }} state={{ ...state, productionReturnArea: area }} replace />;
+}
+
+function CoreProductionRoute() {
+  const { state } = useLocation();
+  const area = state?.productionReturnArea;
+  const back = area === "residencial" || area === "industrial"
+    ? getPdvReturnNavigation(corePdvEnabled() ? state : null, area)
+    : null;
+  return <>
+    {back && <nav aria-label="Navegação da produção" className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-5 pt-5">
+      <Button asChild variant="outline"><Link to={back.to}>{back.label}</Link></Button>
+      <p className="text-sm text-muted-foreground">Selecione a área de produção antes de operar.</p>
+    </nav>}
+    <CoreProduction />
+  </>;
+}
+
+function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavailable?: boolean }) {
   const auth = useCoreAuth();
   const [error, setError] = useState<string | null>(null);
-  if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
-  if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  return <AuthShell badge="Acesso DEV" title="Acesso operacional" subtitle="Escolha uma das opções disponíveis para esta sessão.">
+
+  return <AuthShell badge="Acesso DEV" title={area ? `Painel PDV ${pdvAreas.find(operation => operation.area === area)?.label}` : "Navegação AnjoLav"} subtitle="Escolha uma opção para continuar.">
     <div className="space-y-4">
-      <Alert><AlertTitle>Área ainda não migrada</AlertTitle><AlertDescription>As demais permissões, dados e operações desta área ainda dependem do Supabase. O acesso permanece bloqueado neste modo.</AlertDescription></Alert>
-      <Button asChild variant="outline" className="w-full"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
-      {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/domestico/clientes">Consultar clientes</Link></Button>}
-      {import.meta.env.VITE_DEV_PDV === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/dev">Abrir PDV DEV</Link></Button>}
-      {coreStockEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/residencial/estoque">Abrir estoque</Link></Button>}
-      {coreProductionEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/producao">Abrir produção DEV</Link></Button>}
-      {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Button asChild variant="outline" className="w-full"><Link to="/dev/funcionarios">Funcionários</Link></Button>}
-      {coreFilesEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
+      {unavailable && <Alert><AlertTitle>Área indisponível no DEV CORE</AlertTitle><AlertDescription>Escolha um dos módulos disponíveis abaixo.</AlertDescription></Alert>}
+      <nav aria-label={area ? "Módulos do PDV" : "Ambientes e módulos"} className="grid gap-2">
+        {area ? <>
+          {corePdvEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/rol`}>Balcão / ROL</Link></Button>}
+          {coreCustomerDirectoryEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/clientes`}>Clientes</Link></Button>}
+          {coreProductionEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/producao`}>Produção</Link></Button>}
+          {coreStockEnabled() && <Button asChild variant="outline"><Link to={`${getCanonicalPdvPath(area)}/estoque`}>Estoque</Link></Button>}
+          <Button asChild variant="ghost"><Link to="/pdv/painel">Trocar operação</Link></Button>
+        </> : <>
+          {pdvAreas.map(operation => <Button key={operation.area} asChild variant="outline"><Link to={getPdvFrontPath(operation.area)}>PDV {operation.label}</Link></Button>)}
+          {coreProductionEnabled() && <Button asChild variant="outline"><Link to="/dev/producao">Produção</Link></Button>}
+          {coreStockEnabled() && <Button asChild variant="outline"><Link to="/admin/estoque">Estoque Central</Link></Button>}
+          {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Button asChild variant="outline"><Link to="/dev/funcionarios">Funcionários</Link></Button>}
+          {coreFilesEnabled() && <Button asChild variant="outline"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
+        </>}
+        <Button asChild variant="outline"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
+      </nav>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
         setError(null);
@@ -113,21 +175,54 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
       {coreAdminActivationEnabled() && <Route path="/admin/ativacoes" element={<CoreAdminActivationIssue />} />}
       <Route path="/forgot-password" element={<CoreForgotPassword />} />
       {coreManualRecoveryEnabled() && <Route path="/reset-password" element={<CorePasswordRecovery />} />}
-      <Route path="/" element={<CoreEntry />} />
-      <Route path="/dev/inicio" element={<CoreProtectedRoute />} />
-      <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
-      {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Route path="/dev/funcionarios" element={<CoreEmployeeAdmin />} />}
-      {coreFilesEnabled() && <Route path="/dev/anexos" element={<CoreOrderAttachments />} />}
-      {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/domestico/clientes" element={<CoreCustomerDirectory area="residencial" />} />}
-      {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/industrial/clientes" element={<CoreCustomerDirectory area="industrial" />} />}
-      {import.meta.env.VITE_DEV_PDV === "core" && <Route path="/pdv/dev" element={<CorePdv />} />}
-      {coreProductionEnabled() && <Route path="/dev/producao" element={<CoreProduction />} />}
-      {coreStockEnabled() && <Route path="/residencial/estoque" element={<CoreStock initialArea="residencial" />} />}
-      {coreStockEnabled() && <Route path="/industrial/estoque" element={<CoreStock initialArea="industrial" />} />}
-      {coreStockEnabled() && <Route path="/admin/estoque" element={<CoreStock initialArea="central" />} />}
-      {coreStockEnabled() && <Route path="/pdv/domestico/estoque" element={<CoreStock initialArea="residencial" />} />}
-      {coreStockEnabled() && <Route path="/pdv/industrial/estoque" element={<CoreStock initialArea="industrial" />} />}
-      <Route path="*" element={<CoreProtectedRoute />} />
+      <Route element={<CoreAuthenticatedRoutes />}>
+        <Route path="/" element={<CoreRedirect to="/dev/inicio" />} />
+        <Route path="/dev/inicio" element={<CoreNavigation />} />
+        <Route path="/pdv" element={<CoreRedirect to="/pdv/painel" />} />
+        <Route path="/pdv/painel" element={<CoreNavigation />} />
+        <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
+        {import.meta.env.VITE_DEV_EMPLOYEE_MANAGE === "core" && <Route path="/dev/funcionarios" element={<CoreEmployeeAdmin />} />}
+        {coreFilesEnabled() && <Route path="/dev/anexos" element={<CoreOrderAttachments />} />}
+        {corePdvEnabled() && <>
+          <Route path="/pdv/dev" element={<CoreRedirect to="/pdv/painel" />} />
+          <Route path="/pdv/residencial" element={<CoreRedirect to="/pdv/domestico/rol" />} />
+          <Route path="/caixa" element={<CoreRedirect to="/pdv/painel" />} />
+        </>}
+        {coreCustomerDirectoryEnabled() && <Route path="/clientes" element={<CoreRedirect to="/pdv/industrial/clientes" />} />}
+        {coreProductionEnabled() && <>
+          <Route path="/dev/producao" element={<CoreProductionRoute />} />
+          <Route path="/producao" element={<CoreRedirect to="/dev/producao" />} />
+          <Route path="/admin/operacoes/producao" element={<CoreRedirect to="/dev/producao" />} />
+        </>}
+        {coreStockEnabled() && <>
+          <Route path="/admin/estoque" element={<CoreStock key="central" area="central" />} />
+          <Route path="/estoque" element={<CoreRedirect to="/industrial/estoque" />} />
+        </>}
+        {pdvAreas.map(({ area }) => {
+          const pdv = getCanonicalPdvPath(area);
+          return <Fragment key={area}>
+            <Route path={getPdvFrontPath(area)} element={<CoreNavigation key={area} area={area} />} />
+            {corePdvEnabled() && <>
+              <Route path={pdv} element={<CoreRedirect to={`${pdv}/rol`} />} />
+              <Route path={`${pdv}/rol`} element={<CorePdv key={area} area={area} />} />
+              <Route path={`/${area}/caixa`} element={<CoreRedirect to={`${pdv}/rol`} />} />
+            </>}
+            {coreCustomerDirectoryEnabled() && <>
+              <Route path={`${pdv}/clientes`} element={<CoreCustomerDirectory key={area} area={area} />} />
+              <Route path={`/${area}/clientes`} element={<CoreRedirect to={`${pdv}/clientes`} />} />
+            </>}
+            {coreProductionEnabled() && <>
+              <Route path={`${pdv}/producao`} element={<CoreProductionRedirect area={area} />} />
+              <Route path={`/${area}/producao`} element={<CoreProductionRedirect area={area} />} />
+            </>}
+            {coreStockEnabled() && <>
+              <Route path={`${pdv}/estoque`} element={<CoreStock key={`${area}:pdv`} area={area} pdv />} />
+              <Route path={`/${area}/estoque`} element={<CoreStock key={area} area={area} />} />
+            </>}
+          </Fragment>;
+        })}
+        <Route path="*" element={<CoreNavigation unavailable />} />
+      </Route>
     </Routes></BrowserRouter></CoreAuthProvider>;
   } catch (error) {
     return <main className="p-6" role="alert">{error instanceof Error ? error.message : "Configuração inválida."}</main>;

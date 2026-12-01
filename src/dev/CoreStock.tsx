@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Navigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { StockArea, StockMovement, StockRow } from "@/lib/coreStockClient";
+import { getCanonicalPdvPath } from "@/lib/authorization";
+import { getPdvReturnNavigation } from "@/lib/pdvNavigation";
 import { useCoreAuth } from "./CoreAuthProvider";
+import { corePdvEnabled } from "./coreDevMode";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PENDING_KEY = "anjolav-core-stock-pending-v1";
@@ -38,10 +41,14 @@ const online = () => typeof navigator !== "undefined" && navigator.onLine === tr
 const field = "block w-full rounded border bg-background p-2 text-sm";
 const amount = (value: string) => value.replace(".", ",");
 
-function StockContent({ tenantId, employeeId, sessionScope, initialArea }: { tenantId: string; employeeId: string; sessionScope: string; initialArea: StockArea }) {
+function StockContent({ tenantId, employeeId, sessionScope, area, pdv }: { tenantId: string; employeeId: string; sessionScope: string; area: StockArea; pdv: boolean }) {
   const auth = useCoreAuth();
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const back = area === "central"
+    ? { to: "/dev/inicio", label: "Voltar ao início" }
+    : getPdvReturnNavigation(corePdvEnabled() ? state : null, area);
   const queryClient = useQueryClient();
-  const [area, setArea] = useState<StockArea>(initialArea);
   const [input, setInput] = useState("");
   const [term, setTerm] = useState("");
   const [page, setPage] = useState(1);
@@ -78,7 +85,7 @@ function StockContent({ tenantId, employeeId, sessionScope, initialArea }: { ten
   async function send(item: Pending) {
     if (lock.current) return;
     if (!online()) { setConnected(false); setError("Sem conexão. A movimentação não foi enviada."); return; }
-    if (item.employeeId !== employeeId || item.command.tenantId !== tenantId) { setError("A operação pendente pertence a outro contexto de acesso. Confira-a antes de liberar novas movimentações."); return; }
+    if (item.employeeId !== employeeId || item.command.tenantId !== tenantId || item.command.area !== area) { setError("A operação pendente pertence a outro contexto de acesso. Confira-a antes de liberar novas movimentações."); return; }
     if (!savePending(item)) { setPending("unavailable"); setError("Não foi possível guardar a referência da operação; movimentações bloqueadas."); return; }
     setPending(item); setReconciled(false); setError(""); setMessage(""); lock.current = true; setBusy(true);
     try {
@@ -105,12 +112,13 @@ function StockContent({ tenantId, employeeId, sessionScope, initialArea }: { ten
       quantity: normalized, reason: reason.trim(), idempotencyKey: `stock:${crypto.randomUUID()}` } });
   }
   function selectArea(value: StockArea) {
-    setArea(value); setInput(""); setTerm(""); setPage(1); setHistoryPage(1); setSelected(null); setMessage(""); setError("");
+    if (value === "central") navigate("/admin/estoque");
+    else navigate(pdv ? `${getCanonicalPdvPath(value)}/estoque` : `/${value}/estoque`);
   }
   const pageCount = Math.max(1, Math.ceil((stock.data?.total || 0) / PAGE_SIZE));
   const historyCount = Math.max(1, Math.ceil((history.data?.total || 0) / PAGE_SIZE));
   return <main className="mx-auto max-w-6xl space-y-5 p-5 text-foreground">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">Estoque</h1><p className="text-sm text-muted-foreground">Insumos, saldos e movimentações por local.</p></div><Button asChild variant="outline"><Link to="/dev/inicio">Voltar</Link></Button></header>
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">Estoque</h1><p className="text-sm text-muted-foreground">Insumos, saldos e movimentações por local.</p></div><Button variant="outline" disabled={busy} onClick={() => navigate(back.to)}>{back.label}</Button></header>
     <label className="block max-w-xs text-sm font-medium">Área<select className={field} value={area} disabled={busy} onChange={event => selectArea(event.target.value as StockArea)}><option value="residencial">Residencial</option><option value="industrial">Industrial</option><option value="central">Central</option></select></label>
     {!connected && <p role="status" className="rounded border p-3">Sem conexão. Movimentações não são enfileiradas offline.</p>}
     {error && <p role="alert" className="rounded border border-destructive p-3 text-destructive">{error}</p>}
@@ -118,7 +126,7 @@ function StockContent({ tenantId, employeeId, sessionScope, initialArea }: { ten
     {pending && <section role="alert" className="space-y-3 rounded border border-amber-600 p-3">
       <p>Há uma movimentação pendente de confirmação. Novas movimentações estão bloqueadas.</p>
       {pending !== "unavailable" && <p className="text-sm">Área {pending.command.area} · {pending.command.type} · quantidade {amount(pending.command.quantity)} · insumo {pending.command.productId} · local {pending.command.locationId} · referência {pending.command.idempotencyKey}</p>}
-      {pending !== "unavailable" && pending.employeeId === employeeId && pending.command.tenantId === tenantId && <Button type="button" variant="outline" disabled={busy || !connected} onClick={() => void send(pending)}>Confirmar com a mesma solicitação</Button>}
+      {pending !== "unavailable" && pending.employeeId === employeeId && pending.command.tenantId === tenantId && pending.command.area === area && <Button type="button" variant="outline" disabled={busy || !connected} onClick={() => void send(pending)}>Confirmar com a mesma solicitação</Button>}
       <p className="text-sm">Se não for possível confirmar, confira a operação e o histórico por fonte confiável antes de liberar.</p>
       <label className="block text-sm"><input type="checkbox" checked={reconciled} onChange={event => setReconciled(event.target.checked)} /> Conferi o resultado da movimentação.</label>
       <Button type="button" variant="outline" disabled={!reconciled || busy} onClick={() => { if (savePending(null)) { setPending(null); setReconciled(false); setError(""); void invalidate(); } else setError("Não foi possível limpar a referência local."); }}>Liberar após conferência</Button>
@@ -136,7 +144,7 @@ function StockContent({ tenantId, employeeId, sessionScope, initialArea }: { ten
   </main>;
 }
 
-export default function CoreStock({ initialArea = "residencial" }: { initialArea?: StockArea }) {
+export default function CoreStock({ area, pdv = false }: { area: StockArea; pdv?: boolean }) {
   const auth = useCoreAuth();
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }));
   if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
@@ -144,5 +152,5 @@ export default function CoreStock({ initialArea = "residencial" }: { initialArea
   const tenantId = auth.state.context?.securityContext.tenantId, employeeId = auth.state.context?.profile.id, sessionScope = auth.state.cacheScope;
   if (typeof tenantId !== "string" || !UUID.test(tenantId) || typeof employeeId !== "string" || !UUID.test(employeeId) ||
       !sessionScope || !auth.state.expiresAt || Date.now() >= auth.state.expiresAt) return <main role="alert" className="p-6">Sessão ou contexto de empresa indisponível. Estoque bloqueado.</main>;
-  return <QueryClientProvider client={client}><StockContent key={`${sessionScope}:${initialArea}`} tenantId={tenantId} employeeId={employeeId} sessionScope={sessionScope} initialArea={initialArea} /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><StockContent key={`${sessionScope}:${area}`} tenantId={tenantId} employeeId={employeeId} sessionScope={sessionScope} area={area} pdv={pdv} /></QueryClientProvider>;
 }

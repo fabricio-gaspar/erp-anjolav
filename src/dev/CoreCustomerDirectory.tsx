@@ -2,17 +2,20 @@ import { CoreDevBrand } from "./CoreDevBrand";
 // The directory uses its own endpoint, which checks the clientes module.
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { ClienteDirectorySearch } from "@/components/clientes/ClienteDirectorySearch";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePdvCustomerOnlineSearch } from "@/hooks/usePdvCustomerOnlineSearch";
+import { getPdvReturnNavigation } from "@/lib/pdvNavigation";
 import type { CustomerSearchArea } from "@/lib/coreCustomerClient";
 import { useCoreAuth } from "./CoreAuthProvider";
-import { coreFilesEnabled } from "./coreDevMode";
+import { coreFilesEnabled, corePdvEnabled } from "./coreDevMode";
 
 function Directory({ area, employeeId, tenantId, scope }: { area: CustomerSearchArea; employeeId: string; tenantId: string; scope: string }) {
   const auth = useCoreAuth();
+  const { state } = useLocation();
+  const back = getPdvReturnNavigation(corePdvEnabled() ? state : null, area);
   const [input, setInput] = useState("");
   const [term, setTerm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -33,6 +36,7 @@ function Directory({ area, employeeId, tenantId, scope }: { area: CustomerSearch
     <header className="flex flex-wrap items-center justify-between gap-4">
       <div><p className="text-xs font-semibold uppercase text-muted-foreground">Consulta de clientes</p><h1 className="text-2xl font-bold">Clientes {area === "industrial" ? "Industrial" : "Doméstico"}</h1></div>
       <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline"><Link to={back.to}>{back.label}</Link></Button>
         <Button asChild variant={area === "residencial" ? "default" : "outline"}><Link to="/pdv/domestico/clientes">Doméstico</Link></Button>
         <Button asChild variant={area === "industrial" ? "default" : "outline"}><Link to="/pdv/industrial/clientes">Industrial</Link></Button>
         {coreFilesEnabled() && <Button asChild variant="outline"><Link to="/dev/anexos">Anexos de pedido</Link></Button>}
