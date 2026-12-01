@@ -84,8 +84,11 @@ export default defineConfig(({ mode, command, isPreview }) => {
       throw new Error("Configure uma origem DEV válida e, fora de localhost, a mesma origem HTTPS para frontend e API.");
     }
     if (localActivation && (!local || api.protocol !== "http:")) throw new Error("Ativação administrativa exige API HTTP local.");
-    if (env.VITE_DEV_ORDER_ATTACHMENTS === "core") {
-      throw new Error("Anexos próprios indisponíveis: a API ainda não possui contrato de listagem compatível.");
+    if (env.VITE_DEV_ORDER_ATTACHMENTS === "core" &&
+        (env.VITE_DEV_ATTACHMENTS_HTTPS_PROXY !== "caddy-uds" ||
+         env.VITE_CORE_API_DEV_ORIGIN !== "https://dev.anjolav.wfdigital.com.br" ||
+         env.VITE_DEV_FRONTEND_ORIGIN !== "https://dev.anjolav.wfdigital.com.br")) {
+      throw new Error("Anexos neste build exigem proxy HTTPS DEV explícito e mesma origem autorizada.");
     }
   }
   const target = resolveSupabase(mode);

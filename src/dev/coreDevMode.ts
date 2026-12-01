@@ -11,7 +11,14 @@ export function localFilesOriginAllowed(): boolean {
       !api.username && !api.password && api.pathname === "/" && !api.search && !api.hash;
   } catch { return false; }
 }
-export const coreFilesEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" && localFilesOriginAllowed();
+export function devHttpsFilesOriginAllowed(): boolean {
+  const origin = "https://dev.anjolav.wfdigital.com.br";
+  return coreDevEnabled() && import.meta.env.VITE_DEV_ATTACHMENTS_HTTPS_PROXY === "caddy-uds" &&
+    window.location.origin === origin && import.meta.env.VITE_DEV_FRONTEND_ORIGIN === origin &&
+    import.meta.env.VITE_CORE_API_DEV_ORIGIN === origin;
+}
+export const coreFilesEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" &&
+  (localFilesOriginAllowed() || devHttpsFilesOriginAllowed());
 
 export function coreDevOrigin(): string {
   if (!coreDevEnabled()) throw new Error("Autenticação própria indisponível neste ambiente.");

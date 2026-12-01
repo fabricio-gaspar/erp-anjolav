@@ -1,0 +1,32 @@
+# Disabled candidate: import this snippet inside the existing DEV host site only,
+# BEFORE any broader /v1 matcher. Never import into wa, ia, prospect, or MAIN.
+# It is not loaded by this repository or any deployment automation.
+(anjolav_dev_private_api) {
+  route {
+    @anjolav_allowed_post {
+      method POST
+      path /v1/auth/login /v1/auth/refresh /v1/auth/logout /v1/auth/mfa/enroll /v1/auth/mfa/verify /v1/order-attachments/list /v1/files/read
+    }
+    @anjolav_allowed_context {
+      method GET
+      path /v1/auth/context
+    }
+    reverse_proxy @anjolav_allowed_post unix//run/anjolav-dev-api/api.sock {
+      header_up Host dev.anjolav.wfdigital.com.br
+      header_up X-Anjolav-Dev-Proxy caddy-uds-v1
+      header_up -Forwarded
+      header_up -X-Real-IP
+      header_up -Cf-*
+      header_up -X-Envoy-*
+    }
+    reverse_proxy @anjolav_allowed_context unix//run/anjolav-dev-api/api.sock {
+      header_up Host dev.anjolav.wfdigital.com.br
+      header_up X-Anjolav-Dev-Proxy caddy-uds-v1
+      header_up -Forwarded
+      header_up -X-Real-IP
+      header_up -Cf-*
+      header_up -X-Envoy-*
+    }
+    respond /v1/* 404
+  }
+}

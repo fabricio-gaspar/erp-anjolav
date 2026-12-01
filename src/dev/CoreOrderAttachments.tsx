@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { Link, Navigate } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { Paperclip } from "lucide-react";
 import { OrderAttachmentList, type OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,7 +60,7 @@ function Attachments({ tenantId, scope }: { tenantId: string; scope: string }) {
     }
   }
   return <main className="mx-auto max-w-4xl space-y-5 p-6 text-foreground">
-    <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">Anexos do pedido</h1><Button variant="outline" asChild><Link to="/pdv/clientes/busca">Busca de clientes</Link></Button></header>
+    <header><h1 className="text-2xl font-bold">Anexos do pedido</h1></header>
     <p className="text-sm text-muted-foreground">Consulta somente leitura. Informe o identificador do pedido; cada anexo é verificado novamente ao baixar.</p>
     <form className="flex flex-wrap gap-2" onSubmit={submit}>
       <label className="min-w-0 flex-1"><span className="sr-only">Identificador do pedido</span><Input value={input} onChange={event => setInput(event.target.value)} placeholder="Identificador do pedido" skipUppercase autoComplete="off" /></label>

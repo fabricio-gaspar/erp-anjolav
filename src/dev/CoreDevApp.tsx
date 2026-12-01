@@ -11,7 +11,8 @@ import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
-import { coreAdminActivationEnabled, coreDevOrigin } from "./coreDevMode";
+import { coreAdminActivationEnabled, coreDevOrigin, coreFilesEnabled } from "./coreDevMode";
+import CoreOrderAttachments from "./CoreOrderAttachments";
 import { CoreAdminActivationConsume, CoreAdminActivationIssue } from "./CoreAdminActivation";
 import type { ActivationSecret } from "./adminActivationFragment";
 
@@ -70,7 +71,7 @@ function CoreEntry() {
   const auth = useCoreAuth();
   if (auth.state.phase === "signed_out") return <Navigate to="/login" replace />;
   if (auth.state.phase === "challenge") return <Navigate to="/mfa" replace />;
-  return <Navigate to={import.meta.env.VITE_DEV_PDV === "core" ? "/pdv/dev" : "/pdv/clientes/busca"} replace />;
+  return <Navigate to={import.meta.env.VITE_DEV_PDV === "core" ? "/pdv/dev" : coreFilesEnabled() ? "/dev/anexos" : "/pdv/clientes/busca"} replace />;
 }
 
 function CoreProtectedRoute() {
@@ -84,6 +85,7 @@ function CoreProtectedRoute() {
       <Button asChild variant="outline" className="w-full"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/domestico/clientes">Consultar clientes</Link></Button>}
       {import.meta.env.VITE_DEV_PDV === "core" && <Button asChild variant="outline" className="w-full"><Link to="/pdv/dev">Abrir PDV DEV</Link></Button>}
+      {coreFilesEnabled() && <Button asChild variant="outline" className="w-full"><Link to="/dev/anexos">Consultar anexos</Link></Button>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
         setError(null);
@@ -114,6 +116,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
       <Route path="/forgot-password" element={<CoreForgotPassword />} />
       <Route path="/" element={<CoreEntry />} />
       <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />
+      {coreFilesEnabled() && <Route path="/dev/anexos" element={<CoreOrderAttachments />} />}
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/domestico/clientes" element={<CoreCustomerDirectory area="residencial" />} />}
       {import.meta.env.VITE_DEV_CUSTOMERS === "core" && <Route path="/pdv/industrial/clientes" element={<CoreCustomerDirectory area="industrial" />} />}
       {import.meta.env.VITE_DEV_PDV === "core" && <Route path="/pdv/dev" element={<CorePdv />} />}

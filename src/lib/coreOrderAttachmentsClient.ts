@@ -15,10 +15,15 @@ export function createCoreOrderAttachmentsClient({ baseUrl, authClient, fetch: f
 }) {
   const origin = new URL(baseUrl);
   const loopback = ["localhost", "127.0.0.1", "[::1]"];
-  if (origin.protocol !== "http:" || !loopback.includes(origin.hostname) ||
-      window.location.protocol !== "http:" || window.location.hostname !== origin.hostname ||
-      origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
-    throw new Error("Anexos disponíveis somente por HTTP local direto.");
+  const local = origin.protocol === "http:" && loopback.includes(origin.hostname) &&
+    window.location.protocol === "http:" && window.location.hostname === origin.hostname;
+  const devHttps = import.meta.env.MODE === "development" && import.meta.env.VITE_APP_ENV === "development" &&
+    import.meta.env.VITE_DEV_AUTH_PROVIDER === "core" && import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" &&
+    import.meta.env.VITE_DEV_ATTACHMENTS_HTTPS_PROXY === "caddy-uds" &&
+    origin.origin === "https://dev.anjolav.wfdigital.com.br" && window.location.origin === origin.origin &&
+    import.meta.env.VITE_DEV_FRONTEND_ORIGIN === origin.origin && import.meta.env.VITE_CORE_API_DEV_ORIGIN === origin.origin;
+  if ((!local && !devHttps) || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
+    throw new Error("Origem de anexos DEV não autorizada.");
   }
   async function request(endpoint: string, data: object, signal?: AbortSignal) {
     const token = authClient.getAccessToken();

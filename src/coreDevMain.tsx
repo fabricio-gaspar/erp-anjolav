@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { captureAdminActivationFragment } from "./dev/adminActivationFragment";
 import { createRoot } from "react-dom/client";
-import { coreDevEnabled, coreDevOrigin, localFilesOriginAllowed } from "./dev/coreDevMode";
+import { coreDevEnabled, coreDevOrigin, coreFilesEnabled } from "./dev/coreDevMode";
 import "./index.css";
 import "./styles/pdv-dialogs.css";
 import "./styles/consulta-rol.css";
@@ -19,8 +19,8 @@ async function start() {
     if (activationCapture?.blocked) throw new Error("Ativação indisponível neste ambiente.");
     if (!coreDevEnabled()) throw new Error("Autenticação própria indisponível neste ambiente.");
     coreDevOrigin();
-    if (import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" && !localFilesOriginAllowed()) {
-      throw new Error("Anexos próprios exigem HTTP local direto.");
+    if (import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" && !coreFilesEnabled()) {
+      throw new Error("Origem de anexos DEV não autorizada.");
     }
     const { default: CoreDevApp } = await import("./dev/CoreDevApp");
     root.render(<StrictMode><CoreDevApp activationSecret={activationCapture?.secret ?? null} /></StrictMode>);

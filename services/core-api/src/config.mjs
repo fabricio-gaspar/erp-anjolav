@@ -87,6 +87,9 @@ export function loadConfig(environment = process.env) {
 
   // Optional and explicitly restricted to non-production environments.
   const privateFilesEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_ENABLED, false, "ANJOLAV_PRIVATE_FILES_ENABLED");
+  const privateFilesHttpsProxyEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_ENABLED, false, "ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_ENABLED");
+  const privateFilesHttpsProxyRequired = boolean(environment.ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_REQUIRED, false, "ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_REQUIRED");
+  if (privateFilesHttpsProxyRequired && !privateFilesHttpsProxyEnabled) fail("O override HTTPS de anexos exige opt-in explícito.");
   const privateFilesDirectory = environment.ANJOLAV_PRIVATE_FILES_DIR?.trim() || null;
   const privateFilesManifest = environment.ANJOLAV_PRIVATE_FILES_MANIFEST?.trim() || null;
   if ((privateFilesEnabled && (!privateFilesDirectory || !privateFilesManifest || appEnvironment === "production")) ||
@@ -115,7 +118,16 @@ export function loadConfig(environment = process.env) {
   if (cookieSecure && appOrigin.startsWith("http://")) fail("COOKIE_SECURE exige APP_ORIGIN HTTPS.");
   const corsOrigins = originSet(environment.CORS_ORIGINS, appOrigin);
   const trustProxy = boolean(environment.TRUST_PROXY, false, "TRUST_PROXY");
-  if (privateFilesEnabled) {
+  if (privateFilesHttpsProxyEnabled) {
+    const devOrigin = "https://dev.anjolav.wfdigital.com.br";
+    // Normalization must not make a path, extra origin, or credentials acceptable.
+    if (!privateFilesEnabled || appEnvironment !== "development" || trustProxy || !cookieSecure ||
+        environment.APP_ORIGIN !== devOrigin || environment.CORS_ORIGINS !== devOrigin ||
+        appOrigin !== devOrigin || corsOrigins.size !== 1 || !corsOrigins.has(devOrigin) ||
+        (environment.AUTH_TOKEN_DELIVERY || "disabled").trim().toLowerCase() !== "disabled") {
+      fail("Proxy de anexos exige DEV, origens HTTPS exatas, cookie seguro, arquivos ativos e TRUST_PROXY=false.");
+    }
+  } else if (privateFilesEnabled) {
     const localHttp = (value) => {
       const candidate = new URL(value);
       return candidate.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(candidate.hostname);
@@ -161,6 +173,7 @@ export function loadConfig(environment = process.env) {
     privateFilesDirectory,
     privateFilesManifest,
     privateFilesEnabled,
+    privateFilesHttpsProxyEnabled,
     port: integer(environment.PORT, 8080, { min: 1, max: 65_535, name: "PORT" }),
     refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),
     requestBodyLimitBytes: integer(environment.REQUEST_BODY_LIMIT_BYTES, 65_536, { min: 1_024, max: 1_048_576, name: "REQUEST_BODY_LIMIT_BYTES" }),

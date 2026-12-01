@@ -127,10 +127,18 @@ function routeKey(request, url) {
   return `${request.method || "GET"} ${url.pathname}`;
 }
 
-// Files are confined to direct local HTTP. A proxy can erase forwarding headers,
-// so deployment must additionally avoid routing these endpoints through one.
+// Default local mode rejects proxy headers. The separate DEV mode requires
+// a protected Unix-socket listener and the exact approved origin.
 function localFileRequest(request, config) {
   if (config.appEnvironment === "production" || config.trustProxy || request.socket.encrypted) return false;
+  if (config.privateFilesHttpsProxyEnabled) {
+    // Only a filesystem-protected Unix socket can reach this listener. Forwarded
+    // headers and this static marker are not authentication or proof of TLS.
+    return config.appEnvironment === "development" && request.socket.remoteAddress === undefined &&
+      request.headers.host === "dev.anjolav.wfdigital.com.br" &&
+      request.headers.origin === "https://dev.anjolav.wfdigital.com.br" &&
+      request.headers["x-anjolav-dev-proxy"] === "caddy-uds-v1";
+  }
   const remote = (request.socket.remoteAddress || "").replace(/^::ffff:/, "");
   if (!["127.0.0.1", "::1"].includes(remote)) return false;
   if (Object.keys(request.headers).some((key) => key === "forwarded" || key === "via" || key === "x-real-ip" || key.startsWith("x-forwarded-") || key.startsWith("cf-") || key.startsWith("x-envoy-"))) return false;
@@ -322,6 +330,8 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
             typeof payload.bucket !== "string" || typeof payload.path !== "string") {
           throw new ApiError(400, "invalid_request", "Referência de arquivo inválida.");
         }
+        // The HTTPS DEV proxy is scoped exclusively to order attachments.
+        if (config.privateFilesHttpsProxyEnabled && payload.bucket !== "order-attachments") throw new ApiError(404, "not_found", "Rota não encontrada.");
         // Limit simultaneous file-service reads; slow responses still consume resources.
         if (activeFileReads >= 4) throw new ApiError(429, "too_many_file_reads", "Tente novamente mais tarde.");
         activeFileReads++;

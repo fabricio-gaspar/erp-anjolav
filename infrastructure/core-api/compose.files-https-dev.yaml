@@ -1,0 +1,26 @@
+# Explicit DEV-only override; combine with compose.yaml and compose.files-dev.yaml.
+# No listener is exposed on TCP; !reset requires a compatible Compose version.
+services:
+  core-api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/core-api/Dockerfile.files-https-dev
+    image: anjolav/core-api:files-https-dev-candidate
+    ports: !reset []
+    environment:
+      ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_ENABLED: ${ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_ENABLED:-false}
+      ANJOLAV_PRIVATE_FILES_HTTPS_PROXY_REQUIRED: "true"
+      TRUST_PROXY: "false"
+    group_add:
+      - ${ANJOLAV_DEV_CADDY_GID:?informe_o_gid_restrito_do_caddy}
+    volumes:
+      - type: bind
+        source: /run/anjolav-dev-api
+        target: /run/anjolav-dev-api
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "const h=require('node:http'); const q=h.get({socketPath:'/run/anjolav-dev-api/api.sock',path:'/healthz'},r=>{r.resume();process.exit(r.statusCode===200?0:1)}); q.on('error',()=>process.exit(1));q.setTimeout(3000,()=>q.destroy());"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

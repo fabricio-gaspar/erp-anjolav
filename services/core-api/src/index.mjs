@@ -1,4 +1,7 @@
 import process from "node:process";
+import { lstat, realpath } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
 import { createStockService } from "./stock-service.mjs";
@@ -44,10 +47,56 @@ try {
   process.exit(1);
 }
 
-// Enabled private-file integration is intentionally confined to local HTTP.
-server.listen(config.port, config.privateFilesEnabled ? "127.0.0.1" : "0.0.0.0", () => {
-  console.info("api_started", { environment: config.appEnvironment, port: config.port, poolMax: config.dbPoolMax });
-});
+// DEV HTTPS uses only a filesystem-protected Unix socket: no TCP listener.
+if (config.privateFilesHttpsProxyEnabled) {
+  const directory = "/run/anjolav-dev-api", socket = `${directory}/api.sock`;
+  // Reject named/default POSIX ACLs, including on trusted parent directories.
+  // Missing getfacl or an unexpected format is a startup failure.
+  const execFileAsync = promisify(execFile);
+  for (const ancestor of ["/", "/run", directory]) {
+    const entry = await lstat(ancestor);
+    if (!entry.isDirectory() || entry.isSymbolicLink() ||
+        (ancestor !== directory && (entry.uid !== 0 || (entry.mode & 0o022) !== 0))) {
+      throw new Error("Caminho do socket DEV inseguro.");
+    }
+    const { stdout } = await execFileAsync("/usr/bin/getfacl", ["-cp", ancestor], {
+      timeout: 3000, maxBuffer: 4096, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+    });
+    const acl = stdout.trim().split("\n").filter((line) => !/^# flags: [sStT-]{3}$/.test(line));
+    if (acl.length !== 3 || !/^user::[rwx-]{3}$/.test(acl[0]) ||
+        !/^group::[rwx-]{3}$/.test(acl[1]) || !/^other::[rwx-]{3}$/.test(acl[2])) {
+      throw new Error("ACL de diretório do socket DEV insegura.");
+    }
+  }
+  const stat = await lstat(directory);
+  const groups = process.getgroups?.() ?? [];
+  if (!stat.isDirectory() || stat.isSymbolicLink() || await realpath(directory) !== directory ||
+      stat.uid !== process.getuid?.() || !groups.includes(stat.gid) ||
+      (stat.mode & 0o7777) !== 0o2770) {
+    throw new Error("Diretório do socket DEV inseguro ou indisponível.");
+  }
+  // Never unlink a pre-existing socket; its owner and any active listener must
+  // be investigated manually after an unclean shutdown.
+  try { await lstat(socket); throw new Error("Socket DEV já existe."); }
+  catch (error) { if (error?.code !== "ENOENT") throw error; }
+  const oldMask = process.umask(0o117); // socket mode 0660; parent setgid chooses proxy group
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socket, () => { server.removeListener("error", reject); resolve(); });
+    });
+  } finally { process.umask(oldMask); }
+  const sock = await lstat(socket);
+  if (!sock.isSocket() || sock.uid !== process.getuid() || sock.gid !== stat.gid || (sock.mode & 0o777) !== 0o660) {
+    server.close();
+    throw new Error("Permissões do socket DEV incompatíveis.");
+  }
+  console.info("api_started", { environment: config.appEnvironment, transport: "unix", poolMax: config.dbPoolMax });
+} else {
+  server.listen(config.port, config.privateFilesEnabled ? "127.0.0.1" : "0.0.0.0", () => {
+    console.info("api_started", { environment: config.appEnvironment, port: config.port, poolMax: config.dbPoolMax });
+  });
+}
 
 async function shutdown(signal) {
   console.info("api_shutdown", { signal });
