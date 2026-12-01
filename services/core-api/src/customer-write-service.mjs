@@ -2,12 +2,11 @@ import { ApiError } from "./auth-service.mjs";
 import { guardContext } from "./pdv-service.mjs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// Remains false until a clone-specific review pins trigger bodies, owners and dependencies.
-const TRIGGER_AUDIT_COMPLETE = false;
 const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
 const invalid = () => new ApiError(400, "invalid_customer_input", "Dados de cliente ou endereço inválidos.");
 const forbidden = () => new ApiError(403, "customer_forbidden", "Sem acesso à empresa ou operação.");
 const unavailable = () => new ApiError(503, "customer_write_security_unavailable", "Escrita de clientes indisponível neste ambiente.");
+const conflict = () => new ApiError(409, "customer_conflict", "Já existe um cadastro associado a esses dados nesta empresa.");
 const missing = () => new ApiError(404, "customer_not_found", "Cliente ou endereço indisponível.");
 const object = value => value && typeof value === "object" && !Array.isArray(value);
 function exact(value, keys) { if (!object(value) || Object.keys(value).some(k => !keys.includes(k))) throw invalid(); }
@@ -22,9 +21,7 @@ function common(input, allowed) {
   if (!["residencial", "industrial"].includes(input.area)) throw invalid();
   return { accessToken: input.accessToken, tenantId: id(input.tenantId), area: input.area };
 }
-function validDocument(value, type) {
-  if (!value) return true;
-  const digits = value.replace(/\D/g, "");
+function validDocument(digits, type) {
   const expected = type === "cpf" ? 11 : 14;
   if (digits.length !== expected || /^(\d)\1+$/.test(digits)) return false;
   const calc = (prefix, weights) => { const rem = [...prefix].reduce((sum, d, i) => sum + Number(d) * weights[i], 0) % 11; return rem < 2 ? 0 : 11 - rem; };
@@ -38,7 +35,15 @@ function identity(value, area) {
   exact(value, fields);
   if (!["cpf","cnpj"].includes(value.personType) || !["domestico","residencial","industrial"].includes(value.classification) ||
       (area === "industrial" ? value.classification !== "industrial" : value.classification === "industrial")) throw invalid();
-  const document = str(value.document, 25); if (!validDocument(document, value.personType)) throw invalid();
+  const rawDocument = str(value.document, 25);
+  let document = null;
+  if (rawDocument) {
+    const digits = rawDocument.replace(/\D/g, "");
+    if (!validDocument(digits, value.personType)) throw invalid();
+    document = value.personType === "cpf"
+      ? digits.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4")
+      : digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  }
   const legalName = str(value.legalName, 160, true); if (legalName.length < 2) throw invalid();
   const email = str(value.email, 254); if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw invalid();
   const phone = str(value.phone, 25), secondaryPhone = str(value.secondaryPhone, 25);
@@ -72,22 +77,29 @@ export function createCustomerWriteService({ authService }) {
   async function scoped(scope, tables, action, readOnly = false) {
     return authService.authenticate(scope.accessToken, async ({ account, client }) => {
       await client.query("set local search_path = pg_catalog");
-      await guardContext(client);
       const { rows: [s] } = await client.query(`select current_database() ~ '^anjolav_acl_clone_[a-z0-9_]+$' as clone,
-        current_user='anjolav_api' as api, coalesce((select not (rolsuper or rolbypassrls) from pg_roles where rolname=current_user),false) as restricted,
-        auth.uid()=$1::uuid as actor, private.current_tenant_id()=$2::uuid as tenant,
-        private.has_any_module_access(array['clientes']::text[]) as module, private.can_access_area($3::text) as area,
-        coalesce((select bool_and(coalesce(row_security_active(to_regclass(t)),false)) from unnest($4::text[]) t),false) as rls,
-        not exists(select 1 from pg_trigger t join pg_proc p on p.oid=t.tgfoid
-          where t.tgrelid=any(array(select to_regclass(x) from unnest($4::text[]) x)) and not t.tgisinternal and t.tgenabled <> 'D' and p.prosecdef) as triggers_safe`,
-      [account.id, scope.tenantId, scope.area, tables]);
-      // The current checkout has SECURITY DEFINER triggers. Until their owners,
-      // dependencies and exact bodies are reviewed in the clone, refuse writes.
-      if (s?.clone !== true || s.api !== true || s.restricted !== true || s.rls !== true) throw unavailable();
-      // Direct SELECTs remain RLS-bound; writes still require the trigger audit.
-      if (!readOnly && (!TRIGGER_AUDIT_COMPLETE || s.triggers_safe !== true)) throw unavailable();
-      if (s.actor !== true || s.tenant !== true || s.module !== true || s.area !== true) throw forbidden();
-      return action(client);
+        current_user='anjolav_api' as api,
+        coalesce((select not (rolsuper or rolbypassrls) from pg_roles where rolname=current_user),false) as restricted,
+        coalesce((select bool_and(coalesce(row_security_active(to_regclass(t)),false)) from unnest($1::text[]) t),false) as rls,
+        to_regprocedure('private.customer_write_ready_dev()') is not null as installed`, [tables]);
+      if (s?.clone !== true || s.api !== true || s.restricted !== true || s.rls !== true || s.installed !== true) throw unavailable();
+      await guardContext(client);
+      const { rows: [ready] } = await client.query("select private.customer_write_ready_dev() as ok");
+      if (ready?.ok !== true) throw unavailable();
+      const { rows: [access] } = await client.query(`select auth.uid()=$1::uuid as actor, private.current_tenant_id()=$2::uuid as tenant,
+        private.has_any_module_access(array['clientes']::text[]) as module, private.can_access_area($3::text) as area`,
+      [account.id, scope.tenantId, scope.area]);
+      if (access?.actor !== true || access.tenant !== true || access.module !== true || access.area !== true) throw forbidden();
+      try {
+        return await action(client);
+      } catch (error) {
+        // Never propagate constraint details or values, including conflicts
+        // found by the duplicate trigger in another area of the same tenant.
+        if (error.code === "23505") throw conflict();
+        if (["22023", "23502", "23514"].includes(error.code)) throw invalid();
+        if (error.code === "42501") throw forbidden();
+        throw error;
+      }
     }, { readOnly });
   }
   async function saveCustomer(input) {
@@ -99,7 +111,7 @@ export function createCustomerWriteService({ authService }) {
         select $1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
         where $1::uuid=private.current_tenant_id() and private.has_any_module_access(array['clientes']::text[])
           and private.can_access_area($3::text) returning id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes,tabela_preco_tipo,ativo,created_at,updated_at`,values);
-      else result = await client.query(`update public.clientes set tipo_pessoa=$2,cpf_cnpj=$4,razao_social=$5,nome_fantasia=$6,email=$7,telefone=$8,telefone2=$9,contato=$10,inscricao_estadual=$11,inscricao_municipal=$12,regime_tributario=$13,observacoes=$14,updated_at=now()
+      else result = await client.query(`update public.clientes set tipo_pessoa=$2,cpf_cnpj=$4,razao_social=$5,nome_fantasia=$6,email=$7,telefone=$8,telefone2=$9,contato=$10,inscricao_estadual=$11,inscricao_municipal=$12,regime_tributario=$13,observacoes=$14
         where tenant_id=$1::uuid and id=$15::uuid and tenant_id=private.current_tenant_id() and ativo
           and (($3='industrial' and classificacao='industrial') or ($3='domestico' and classificacao in ('domestico','residencial'))) and private.can_access_area(classificacao)
           and private.has_any_module_access(array['clientes']::text[]) returning id,tipo_pessoa,classificacao,cpf_cnpj,razao_social,nome_fantasia,email,telefone,telefone2,contato,inscricao_estadual,inscricao_municipal,regime_tributario,observacoes,tabela_preco_tipo,ativo,created_at,updated_at`,[...values,data.id]);
@@ -112,23 +124,22 @@ export function createCustomerWriteService({ authService }) {
     return scoped(scope,["public.clientes","public.enderecos_clientes"],async client => {
       const parent = await client.query(`select id from public.clientes where id=$1::uuid and tenant_id=$2::uuid
         and tenant_id=private.current_tenant_id() and ativo and private.can_access_area(classificacao)
-        and (($3='industrial' and classificacao='industrial') or ($3='residencial' and classificacao in ('domestico','residencial'))) for update`,[customerId,scope.tenantId,scope.area]);
+        and (($3='industrial' and classificacao='industrial') or ($3='residencial' and classificacao in ('domestico','residencial'))) for share`,
+      [customerId,scope.tenantId,scope.area]);
       if (parent.rows.length !== 1) throw missing();
-      if (data.primary) await client.query(`update public.enderecos_clientes set principal=false,updated_at=now()
-        where cliente_id=$1::uuid and tenant_id=$2::uuid and tenant_id=private.current_tenant_id()
-          and private.has_any_module_access(array['clientes']::text[]) and principal and ($3::uuid is null or id<>$3::uuid)`,[customerId,scope.tenantId,data.id]);
+
+      // Take the same lock as normalize_client_address before any UPDATE
+      // takes a row lock. The trigger selects/demotes the principal atomically.
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1::uuid::text || ':client-address:' || $2::uuid::text, 0))",
+        [scope.tenantId, customerId]);
+
       const args = [scope.tenantId,customerId,data.type,data.name,data.postalCode,data.street,data.number,data.complement,data.neighborhood,data.city,data.state,data.country,data.latitude,data.longitude,data.primary,data.instructions];
-      let result;
-      if (!data.id) result = await client.query(`insert into public.enderecos_clientes(tenant_id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,principal,instrucoes)
-        select $1::uuid,c.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16 from public.clientes c
-        where c.id=$2::uuid and c.tenant_id=$1::uuid and c.tenant_id=private.current_tenant_id() and c.ativo
-          and private.can_access_area(c.classificacao) and private.has_any_module_access(array['clientes']::text[])
-          and (($17='industrial' and c.classificacao='industrial') or ($17='residencial' and c.classificacao in ('domestico','residencial'))) returning id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at`,[...args,scope.area]);
-      else result = await client.query(`update public.enderecos_clientes set tipo=$3,nome=$4,cep=$5,logradouro=$6,numero=$7,complemento=$8,bairro=$9,cidade=$10,uf=$11,pais=$12,latitude=$13,longitude=$14,principal=$15,instrucoes=$16,updated_at=now()
-        where tenant_id=$1::uuid and cliente_id=$2::uuid and id=$17::uuid and ativo
-          and tenant_id=private.current_tenant_id() and private.has_any_module_access(array['clientes']::text[])
-          and exists (select 1 from public.clientes c where c.id=$2::uuid and c.tenant_id=$1::uuid and c.ativo
-            and private.can_access_area(c.classificacao) and (($18='industrial' and c.classificacao='industrial') or ($18='residencial' and c.classificacao in ('domestico','residencial')))) returning id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at`,[...args,data.id,scope.area]);
+      const columns = "id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,instrucoes,principal,ativo,created_at,updated_at";
+      const result = data.id
+        ? await client.query(`update public.enderecos_clientes set tipo=$3,nome=$4,cep=$5,logradouro=$6,numero=$7,complemento=$8,bairro=$9,cidade=$10,uf=$11,pais=$12,latitude=$13,longitude=$14,principal=$15,instrucoes=$16
+          where tenant_id=$1::uuid and cliente_id=$2::uuid and id=$17::uuid and ativo returning ${columns}`, [...args,data.id])
+        : await client.query(`insert into public.enderecos_clientes(tenant_id,cliente_id,tipo,nome,cep,logradouro,numero,complemento,bairro,cidade,uf,pais,latitude,longitude,principal,instrucoes)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning ${columns}`, args);
       if (result.rows.length !== 1) throw missing();
       return { address: result.rows[0] };
     });

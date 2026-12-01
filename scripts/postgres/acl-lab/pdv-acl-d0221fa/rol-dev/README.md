@@ -1,5 +1,61 @@
 # Criação e baixa de ROL — preparação para DEV descartável
 
+## Criação doméstica de balcão na base `24221f3`
+
+`04-criar-rol-domestico.sql` habilita `POST /v1/pdv/orders/create` com
+`area: "residencial"` no PostgreSQL próprio. A API exige sessão ativa, empresa
+ativa da sessão, área residencial, módulo Caixa e atendente ativo. O recorte
+aceita clientes domésticos e residenciais legados, recebimento e entrega de
+balcão e pagamento na retirada. Um caixa informado nessa modalidade é
+ignorado. Coleta, delivery, pagamento na entrada, faturamento e exceção de
+capacidade ficam fora deste recorte. A fila offline e a criação industrial
+continuam pelos caminhos legados em quarentena.
+
+A função privada adapta o SQL de origem de preço, capacidade e lançamento,
+mantém os gatilhos de origem e grava ordem, itens e histórico inicial numa
+única transação. Confere os eventos de auditoria de cada inserção com o ID do
+operador antes do commit. Uma chave repetida pelo mesmo operador com os mesmos
+dados efetivos devolve o mesmo ROL com `idempotent: true`. Nesse caso
+`capacity.reserved` é nulo, pois o agregado anterior à criação não é persistido.
+Uma chave reaproveitada com dados diferentes retorna 409.
+
+Pré-requisitos para aplicação pelo administrador no clone isolado:
+
+1. Usar o esquema PostgreSQL 17 restaurado com as tabelas, RLS, índices únicos e
+   gatilhos originais. Revisar as ACLs e owners pelo
+   `02-inventario-transitivo.sql`. Confirmar o isolamento físico do destino
+   antes de definir `anjolav.acl_clone_guard = 'CLONE_ISOLADO_SEM_PRODUCAO'`
+   na sessão do `psql` e executar `04-criar-rol-domestico.sql`.
+2. Ter a autenticação própria, `anjolav_api` e `anjolav_context_owner`
+   com os grants e definições verificados por `guardContext`, e habilitar
+   `ANJOLAV_PDV_ENABLED` na API local.
+3. Ter os gatilhos de numeração, auditoria, tenant, atendente, tabela de
+   preço e acréscimo expresso operacionais com os seus owners e dependências
+   efetivos. Para auditoria, o SQL confere os dois gatilhos de INSERT e o
+   acesso de seu owner a `auth.uid`, à função de redação e à escrita em
+   `audit_events`. A RLS também precisa permitir essa escrita. Os gatilhos
+   que ainda executam sob o owner de quarentena precisam de reconciliação
+   própria. Este script preserva os owners existentes. Só o ponto de entrada
+   recebe EXECUTE para `anjolav_api`, sem acesso direto às escritas.
+
+Para suspender a entrada nova, revogar EXECUTE em
+`private.criar_rol_domestico(uuid,uuid,date,date,boolean,numeric,numeric,text,jsonb,text)`
+de `anjolav_api`. A rota retorna 503 até o grant ser restaurado.
+
+O ensaio usou uma cópia descartável, só de esquema, de
+`anjolav_acl_clone_synthetic`. A cópia intacta bloqueou a instalação por
+falta de privilégios de auditoria. Para o ensaio funcional, os owners
+privilegiados de auditoria, tenant, atendente, snapshot/validação de preço e
+acréscimo expresso foram restaurados como `postgres` apenas nessa cópia.
+O ensaio percorreu a API com login real e registros fictícios e verificou
+preço personalizado, urgência, desconto, capacidade, isolamento, criação,
+repetição, numeração e rollback quando faltou auditoria. Dois operadores
+disputaram a mesma capacidade, com uma única criação bem-sucedida. Também foi
+verificada a ausência de pagamentos e de acesso direto de escrita pela API.
+O ensaio não homologa os owners do DEV persistente.
+
+## Preparação anterior das rotinas legadas
+
 Preparado na base candidata `/private/tmp/anjolav-ui-integracao`, HEAD `db4fa730064b39e328ca010d74d78ae27acba4c2`, com os artefatos PDV integrados anteriormente a partir de `d0221fa32c289a3d1612ff245e38d4d2fa355dac`. Nenhum SQL foi aplicado e nenhum teste foi executado. O trabalho não libera a API para criar ou baixar ROLs.
 
 `01-preparar-rol-dev.sql` é transacional e repetível no mesmo estado: aceita o corpo original ou exatamente o próprio patch e recusa outras alterações. É executável somente pelo caminho do cluster descartável PostgreSQL 17 criado pelo roteiro `../pagamento-replay-dev/admin-descartavel/run-local.sh rol-apply ...`. Ele exige o resultado de `controlled-apply` anterior (helper de autorização já isolado) e seus mesmos argumentos de arquivo de roles, SHA-256, dump de esquema sintético e diretório de saída. O roteiro salva inventários antes/depois e um dump somente de esquema; no modo de ROL salva também uma cópia do manifesto de roles incluindo o novo owner. Os artefatos contêm metadados potencialmente sensíveis. Uma mudança do catálogo em relação às pré-condições provoca rollback; o nome do banco e um marcador, por si, não demonstram isolamento.

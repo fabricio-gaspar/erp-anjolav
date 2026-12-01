@@ -186,6 +186,48 @@ function scope(input) {
   return { tenantId, area: input.area };
 }
 
+const DOMESTIC_CREATE = "private.criar_rol_domestico(uuid,uuid,date,date,boolean,numeric,numeric,text,jsonb,text)";
+
+async function createDomestic(client, tenantId, sale) {
+  // Pin the installed ROL function under scoped()'s catalog-only search path.
+  const { rows: [guard] } = await client.query(`select p.prosecdef
+    and o.rolname='anjolav_domestic_rol_owner'
+    and not (o.rolcanlogin or o.rolsuper or o.rolbypassrls or o.rolcreaterole or o.rolcreatedb or o.rolreplication)
+    and not exists (select 1 from pg_auth_members m where m.roleid=o.oid or m.member=o.oid)
+    and not exists (select 1 from pg_class c where c.relowner=o.oid)
+    and not exists (select 1 from pg_namespace n where n.nspname in ('private','public','auth')
+      and has_schema_privilege(o.oid,n.oid,'CREATE'))
+    and md5(pg_get_functiondef(p.oid))=$2
+    and has_function_privilege(current_user,p.oid,'EXECUTE')
+    and not exists (select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      where a.privilege_type='EXECUTE' and a.grantee not in (p.proowner,'anjolav_api'::regrole::oid)) as safe
+    from pg_proc p join pg_roles o on o.oid=p.proowner where p.oid=to_regprocedure($1)`,
+  [DOMESTIC_CREATE, "d823f6733dd4abe92ecd19b9501b32b8"]);
+  if (guard?.safe !== true) throw unavailable();
+
+  try {
+    const { rows: [row] } = await client.query(`select private.criar_rol_domestico(
+      $1::uuid,$2::uuid,$3::date,$4::date,$5::boolean,$6::numeric,$7::numeric,$8::text,$9::jsonb,$10::text) as result`,
+    [tenantId, sale.clientId, sale.deliveryDate, sale.intakeDate, sale.urgent, sale.urgency, sale.discount,
+      sale.notes, JSON.stringify(sale.items), sale.key]);
+    if (!row?.result?.order?.id || typeof row.result.idempotent !== "boolean") throw unavailable();
+    return row.result;
+  } catch (error) {
+    switch (error.code) {
+      case "P4D01": throw missing();
+      case "P4D02": throw new ApiError(409, "pdv_create_conflict", "Chave já utilizada em outro atendimento.");
+      case "P4D03": throw forbidden();
+      case "P4D04": throw new ApiError(422, "pdv_create_invalid", error.message);
+      case "P4D05":
+      case "42501": throw unavailable();
+      case "40P01":
+      case "40001":
+      case "55P03": throw new ApiError(409, "pdv_create_retry", "Tente lançar novamente com a mesma chave.");
+      default: throw error;
+    }
+  }
+}
+
 export function createPdvService({ authService, offlineEnabled = false }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
   async function scoped(input, { modules, tables, readOnly = false }, action) {
@@ -318,6 +360,14 @@ export function createPdvService({ authService, offlineEnabled = false }) {
     if (durable && !offlineEnabled) throw new ApiError(503, "pdv_offline_unavailable", "Fila PDV indisponível.");
     const sale = saleInput(input);
     if (durable && (sale.cashRegisterId || sale.paid || sale.override)) throw failure();
+    if (!durable && input.area === "residencial") {
+      if (sale.paid || sale.driverId || sale.vehicleId || sale.override || sale.receiptMode !== "balcao" || sale.deliveryMode !== "balcao") {
+        throw new ApiError(422, "pdv_create_unsupported", "A criação doméstica está disponível para atendimento de balcão com pagamento na retirada.");
+      }
+      // A selected shared register is immaterial when the order has no payment.
+      return scoped(input, { modules: ["caixa"], tables: orderTables },
+        ({ client, tenantId }) => createDomestic(client, tenantId, sale));
+    }
     // The origin function does not lock/validate tenant ownership of these
     // references itself. Keep them closed until composite FKs are reconciled.
     if (sale.driverId || sale.vehicleId) throw new ApiError(503, "pdv_reference_unavailable", "Motorista e veículo ainda indisponíveis no PDV migrado.");
