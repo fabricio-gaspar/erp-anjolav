@@ -1,0 +1,4 @@
+-- VAZIO POR SEGURANÇA. 01-ordens-consulta.sql aborta enquanto incompleto.
+-- Após ler 00-inventario.sql, revisar por completo policies/roles/funções,
+-- e inserir TODOS os INSERTs do inventário para as sete tabelas de contexto.
+-- Recolher fotografia não é prova de que o acesso autorizado é seguro.
