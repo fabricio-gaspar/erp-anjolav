@@ -12,6 +12,7 @@ services:
     restart: unless-stopped
     environment:
       ANJOLAV_APP_ENV: ${ANJOLAV_APP_ENV:?defina_development_ou_production}
+      ANJOLAV_CATALOG_READ_ENABLED: ${ANJOLAV_CATALOG_READ_ENABLED:-false}
       APP_ORIGIN: ${APP_ORIGIN:?informe_a_origem_do_frontend}
       AUTH_TOKEN_DELIVERY: ${AUTH_TOKEN_DELIVERY:-disabled}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}

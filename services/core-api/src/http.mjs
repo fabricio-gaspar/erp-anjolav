@@ -127,7 +127,7 @@ function routeKey(request, url) {
   return `${request.method || "GET"} ${url.pathname}`;
 }
 
-export function createApiServer({ auth, customers, files = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, catalog = null, files = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   let activeFileReads = 0;
@@ -189,6 +189,21 @@ export function createApiServer({ auth, customers, files = null, config, pool, l
           area: payload.area,
           term: payload.term,
         });
+        json(response, 200, { data: result });
+      } else if (["POST /v1/catalog/products/search", "POST /v1/catalog/services/search", "POST /v1/catalog/products/get"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!catalog) throw new ApiError(503, "catalog_unavailable", "Catálogo indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const detail = key === "POST /v1/catalog/products/get";
+        const services = key === "POST /v1/catalog/services/search";
+        const allowed = new Set(detail ? ["tenantId", "area", "productId"] :
+          services ? ["tenantId", "area", "term", "page", "pageSize", "category", "businessUnit", "letter"] :
+            ["tenantId", "area", "term", "page", "pageSize", "status", "category", "businessUnit", "letter"]);
+        if (Object.keys(payload).some((name) => !allowed.has(name))) {
+          throw new ApiError(400, "invalid_request", "Parâmetros de catálogo inválidos.");
+        }
+        const input = { ...payload, accessToken };
+        const result = detail ? await catalog.getProduct(input) : services ? await catalog.listServices(input) : await catalog.listProducts(input);
         json(response, 200, { data: result });
       } else if (key === "POST /v1/files/read") {
         const accessToken = bearer(request);

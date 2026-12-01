@@ -2,6 +2,7 @@ import process from "node:process";
 import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
 import { createCustomerService } from "./customer-service.mjs";
+import { createCatalogService } from "./catalog-service.mjs";
 import { createFileService } from "./file-service.mjs";
 import { createReadOnlyObjectStore } from "./object-store.mjs";
 import { loadPrivateFileCatalog } from "./private-file-catalog.mjs";
@@ -12,6 +13,7 @@ const config = loadConfig();
 const pool = createPool(config);
 const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
+const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
 const files = config.privateFilesEnabled
   ? createFileService({ authService: auth, catalog: await loadPrivateFileCatalog({ manifestPath: config.privateFilesManifest }),
@@ -19,7 +21,7 @@ const files = config.privateFilesEnabled
       directory: config.privateFilesDirectory, maxObjectBytes: 8 * 1024 * 1024,
     }) })
   : null;
-const server = createApiServer({ auth, customers, files, config, pool });
+const server = createApiServer({ auth, customers, catalog, files, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

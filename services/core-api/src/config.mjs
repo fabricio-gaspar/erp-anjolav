@@ -65,6 +65,9 @@ export function loadConfig(environment = process.env) {
     fail("ANJOLAV_APP_ENV deve ser development, test ou production.");
   }
 
+  const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
+  if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
+
   // Optional and explicitly restricted to non-production environments.
   const privateFilesEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_ENABLED, false, "ANJOLAV_PRIVATE_FILES_ENABLED");
   const privateFilesDirectory = environment.ANJOLAV_PRIVATE_FILES_DIR?.trim() || null;
@@ -99,6 +102,7 @@ export function loadConfig(environment = process.env) {
   return Object.freeze({
     appEnvironment,
     appOrigin,
+    catalogReadEnabled,
     authTokenDelivery: deliveryMode,
     authTokenPepper: requiredSecret(environment, "AUTH_TOKEN_PEPPER"),
     cookieSecure,
