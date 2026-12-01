@@ -138,7 +138,7 @@ export function createIndustrialBillingService({ authService }) {
     if (!Array.isArray(input.launchIds) || input.launchIds.length < 1 || input.launchIds.length > 100) throw bad();
     const ids = input.launchIds.map(id);
     if (new Set(ids).size !== ids.length) throw bad();
-    return scoped(input, { tables: [...listingTables,"public.faturas","public.itens_lancamento","public.lancamentos_fatura","public.configuracoes_cliente"] },
+    return scoped(input, { tables: [...listingTables,"public.faturas","public.itens_lancamento","public.lancamentos_fatura","public.configuracoes_cliente","private.industrial_billing_command_ledger"] },
       async (ctx) => { await requireAuditedWriteBoundary(); return issueInvoice(ctx, input); });
   }
   async function settle(input) {
@@ -147,7 +147,7 @@ export function createIndustrialBillingService({ authService }) {
     optionalText(input.reference,160); optionalText(input.notes,1000);
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || input.expectedVersion > 2147483647 ||
       !["PIX","TRANSFERENCIA","BOLETO","CARTAO_CREDITO","CARTAO_DEBITO","DINHEIRO","OUTRO"].includes(input.paymentMethod)) throw bad();
-    return scoped(input, { tables: ["public.faturas","public.clientes","public.caixas","public.caixa_movimentacoes","public.fatura_pagamentos","public.asaas_charges"],
+    return scoped(input, { tables: ["public.faturas","public.clientes","public.caixas","public.caixa_movimentacoes","public.fatura_pagamentos","public.asaas_charges","private.industrial_billing_command_ledger"],
       modules: ["faturamento","contas_receber"], cash: true }, async (ctx) => { await requireAuditedWriteBoundary(); return receiveInvoice(ctx, input); });
   }
   return { clients, rolls, invoices, issue, settle };
