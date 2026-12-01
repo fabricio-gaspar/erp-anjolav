@@ -289,7 +289,7 @@ export function createApiServer({ auth, adminFinanceSettings = null, customers, 
           "POST /v1/customers/edit/addresses": customerWrites.getAddresses, "POST /v1/customers/edit/review": customerWrites.review };
         json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
       } else if (["POST /v1/pdv/offline/ready", "POST /v1/pdv/offline/orders/create", "POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
-        "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position",
+        "POST /v1/pdv/orders/receive", "POST /v1/pdv/domestic/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position",
         "POST /v1/pdv/payments/list", "POST /v1/pdv/customers/credit-summary"].includes(key)) {
         const accessToken = bearer(request);
         if (!pdv) throw new ApiError(503, "pdv_unavailable", "PDV indisponível.");
@@ -302,6 +302,7 @@ export function createApiServer({ auth, adminFinanceSettings = null, customers, 
           "POST /v1/pdv/orders/items": pdv.items,
           "POST /v1/pdv/orders/create": pdv.create,
           "POST /v1/pdv/orders/receive": pdv.receive,
+          "POST /v1/pdv/domestic/orders/receive": pdv.receiveDomestic,
           "POST /v1/pdv/orders/close": pdv.close,
           "POST /v1/pdv/orders/position": pdv.position,
           "POST /v1/pdv/payments/list": pdv.listPayments,

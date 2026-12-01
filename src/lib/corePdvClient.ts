@@ -8,6 +8,7 @@ export type PdvOrder = { id: string; numero: string; created_at: string; status:
 export type PdvItem = { id: string; quantidade: string; posicao_prateleira: string | null; produto: { nome: string; codigo: string | null } | null };
 export type CatalogItem = { id: string; nome: string; codigo: string | null; unidade: string | null };
 export type OpenCashRegister = { id: string; identificador_caixa: string; data_abertura: string };
+export type PdvReceiptRequest = { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment | PdvManualPayment[]; idempotencyKey: string };
 type Cursor = { createdAt: string; id: string };
 export class CorePdvError extends Error {
   readonly status: number | null;
@@ -102,8 +103,18 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
         return result;
       } finally { window.clearTimeout(timer); }
     },
-    async receive(scope: Scope, input: { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment | PdvManualPayment[]; idempotencyKey: string }) {
+    async receive(scope: Scope, input: PdvReceiptRequest) {
       const result = await post("/v1/pdv/orders/receive", { ...scope, ...input }, true);
+      if (Array.isArray(input.payment)) {
+        if (!Array.isArray(result.payments) || result.payments.length !== input.payment.length ||
+            !result.payments.every((entry: unknown) => object(entry) && uuid(entry.paymentId)) ||
+            new Set(result.payments.map((entry: { paymentId: string }) => entry.paymentId)).size !== input.payment.length ||
+            !object(result.summary)) throw new CorePdvError("Resposta de pagamento inválida; confira o ROL e o caixa.", null, true);
+      } else if (!uuid(result.paymentId)) throw new CorePdvError("Resposta de pagamento inválida; confira o ROL e o caixa.", null, true);
+      return result;
+    },
+    async receiveDomestic(scope: Scope, input: PdvReceiptRequest) {
+      const result = await post("/v1/pdv/domestic/orders/receive", { ...scope, ...input }, true);
       if (Array.isArray(input.payment)) {
         if (!Array.isArray(result.payments) || result.payments.length !== input.payment.length ||
             !result.payments.every((entry: unknown) => object(entry) && uuid(entry.paymentId)) ||

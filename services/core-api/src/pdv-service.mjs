@@ -179,6 +179,47 @@ async function guardDefiners(client, operation) {
   }
 }
 
+// Experimental route only; legacy guards stay pinned to the established contract.
+const DOMESTIC_DEFINERS = Object.freeze({
+  payment: [
+    ["public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)", "32a1ae9fb3051c65114deb0af39558d5"],
+    ["private.pdv_actor_allowed(uuid,uuid,text,text[])", "d3a96eeda8c4a8d5e02e1087e1e64a58"],
+  ],
+  batch: [
+    ["public.registrar_pagamentos_pdv_lote(uuid,uuid,text,jsonb,text,uuid)", "ef948cc1e37dd252e0ddaee19926da95"],
+    ["public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)", "32a1ae9fb3051c65114deb0af39558d5"],
+    ["private.pdv_actor_allowed(uuid,uuid,text,text[])", "d3a96eeda8c4a8d5e02e1087e1e64a58"],
+  ],
+});
+
+async function guardDomesticDefiners(client, operation) {
+  // Search path is necessary for reproducible pg_get_functiondef hashes.
+  await client.query("set local search_path = pg_catalog");
+  const { rows: [owner] } = await client.query(`select exists (
+    select 1 from pg_roles r where r.rolname=$1 and not r.rolcanlogin and not r.rolsuper
+      and not r.rolbypassrls and not r.rolcreatedb and not r.rolcreaterole and not r.rolreplication
+      and not exists (select 1 from pg_auth_members m where m.roleid=r.oid or m.member=r.oid)
+      and not exists (select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
+        where c.relowner=r.oid and c.relkind in ('r','p','v','m','f')
+          and n.nspname in ('public','private','auth','app_auth','storage'))
+      and not exists (select 1 from pg_namespace n where n.nspname in ('public','private','auth') and has_schema_privilege(r.oid,n.oid,'CREATE'))) as safe`,
+    ['anjolav_pdv_owner']);
+  if (owner?.safe !== true) throw unavailable();
+  for (const [signature, digest] of DOMESTIC_DEFINERS[operation]) {
+    const { rows: [f] } = await client.query(`select p.prosecdef, pg_get_userbyid(p.proowner) as owner,
+      md5(pg_get_functiondef(p.oid)) as digest,
+      has_function_privilege('anjolav_api',p.oid,'EXECUTE') as api_execute,
+      exists (select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+        where a.grantee=0 and a.privilege_type='EXECUTE') as public_execute
+      from pg_proc p where p.oid=to_regprocedure($1)`, [signature]);
+    const expectedOwner = signature.startsWith("private.pdv_actor_allowed(") ? "anjolav_context_owner" : "anjolav_pdv_owner";
+    if (!f || f.prosecdef !== true || f.owner !== expectedOwner || f.digest !== digest || f.public_execute !== false) throw unavailable();
+    // Only the entry point needs to be callable by the API; internal dependencies run as their owner.
+    if (signature === DOMESTIC_DEFINERS[operation][0][0] && f.api_execute !== true) throw unavailable();
+  }
+}
+
+
 function scope(input) {
   if (!object(input) || typeof input.accessToken !== "string" || !input.accessToken) throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
   const tenantId = id(input.tenantId);
@@ -228,7 +269,7 @@ async function createDomestic(client, tenantId, sale) {
   }
 }
 
-export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false }) {
+export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false, domesticReceiptEnabled = false }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
   async function scoped(input, { modules, tables, readOnly = false }, action) {
     const { tenantId, area } = scope(input);
@@ -442,6 +483,43 @@ export function createPdvService({ authService, offlineEnabled = false, financia
       return result.result;
     });
   }
+  async function receiveDomestic(input) {
+    if (!domesticReceiptEnabled) throw new ApiError(503, "pdv_domestic_receipt_unavailable", "Recebimento doméstico experimental indisponível.");
+    if (input?.area !== "residencial") throw forbidden();
+    keys(input, ["accessToken", "tenantId", "area", "orderId", "cashRegisterId", "moment", "payment", "idempotencyKey"]);
+    const orderId = id(input.orderId), cashId = id(input.cashRegisterId);
+    if (!["ENTRADA", "RETIRADA"].includes(input.moment) || (typeof input.idempotencyKey !== "string" || !KEY.test(input.idempotencyKey))) throw failure();
+    const paid = paymentList(input.payment, true), batch = Array.isArray(paid);
+    return scoped(input, { modules: ["caixa"], tables: [...orderTables, "public.caixas"] }, async (ctx) => {
+      await guardDomesticDefiners(ctx.client, batch ? "batch" : "payment");
+      // The corrected function locks and checks the order and register, and
+      // recognizes a matching replay before requiring either to remain open.
+      await order(ctx, orderId);
+      let rows;
+      try { ({ rows } = batch
+        ? await ctx.client.query(`select public.registrar_pagamentos_pdv_lote($1::uuid,$2::uuid,$3::text,$4::jsonb,$5::text,$6::uuid) as result`,
+          [orderId, cashId, input.moment, JSON.stringify(paid), input.idempotencyKey, ctx.account.id])
+        : await ctx.client.query(`select public.registrar_pagamento_pdv($1::uuid,$2::uuid,$3::text,$4::numeric,$5::numeric,
+            $6::integer,$7::text,$8::text,$9::text,$10::text,$11::text,$12::uuid) as result`,
+          [orderId, cashId, paid.metodo, paid.valor, paid.valor_recebido, paid.parcelas, paid.bandeira, paid.nsu,
+            paid.codigo_autorizacao, input.moment, input.idempotencyKey, ctx.account.id]));
+      } catch (error) {
+        if (error.code === "P4A01") throw new ApiError(409, "pdv_payment_conflict", "Chave já utilizada com outros dados; confira o ROL e o caixa.");
+        if (error.code === "P4A02") throw new ApiError(409, "pdv_payment_state", "ROL ou caixa indisponível para novo pagamento; confira antes de continuar.");
+        if (error.code === "42501") throw forbidden();
+        throw error;
+      }
+      const result = rows[0];
+      const output = result?.result;
+      if (!object(output) || (batch
+        ? !Array.isArray(output.payments) || output.payments.length !== paid.length ||
+          !output.payments.every(entry => object(entry) && typeof entry.paymentId === "string" && UUID.test(entry.paymentId)) ||
+          new Set(output.payments.map(entry => entry.paymentId.toLowerCase())).size !== paid.length || !object(output.summary)
+        : typeof output.paymentId !== "string" || !UUID.test(output.paymentId))) throw unavailable();
+      await order(ctx, orderId);
+      return output;
+    });
+  }
   async function close(input) {
     keys(input, ["accessToken", "tenantId", "area", "orderId"]);
     const orderId = id(input.orderId);
@@ -539,5 +617,5 @@ export function createPdvService({ authService, offlineEnabled = false, financia
     const { expectedActorId, ...sale } = input;
     return create(sale, true, id(expectedActorId));
   }
-  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, close, position, listPayments, customerCreditSummary });
+  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, receiveDomestic, close, position, listPayments, customerCreditSummary });
 }

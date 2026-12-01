@@ -65,3 +65,11 @@ test("consultas financeiras PDV exigem ativação explícita apenas em developme
   assert.throws(() => loadConfig(environment({ ANJOLAV_APP_ENV: 'production', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_FINANCIAL_READS_ENABLED: 'true' })));
   assert.equal(loadConfig(environment({ ANJOLAV_APP_ENV: 'development', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_FINANCIAL_READS_ENABLED: 'true' })).pdvFinancialReadsEnabled, true);
 });
+
+test('recebimento doméstico experimental tem opt-in próprio e apenas DEV', () => {
+  assert.equal(loadConfig(environment()).pdvDomesticReceiptEnabled, false);
+  assert.throws(() => loadConfig(environment({ ANJOLAV_PDV_DOMESTIC_RECEIPT_ENABLED: 'true' })), /Recebimento doméstico/);
+  assert.throws(() => loadConfig(environment({ ANJOLAV_APP_ENV: 'test', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_DOMESTIC_RECEIPT_ENABLED: 'true' })), /development/);
+  assert.throws(() => loadConfig(environment({ ANJOLAV_APP_ENV: 'production', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_DOMESTIC_RECEIPT_ENABLED: 'true' })));
+  assert.equal(loadConfig(environment({ ANJOLAV_APP_ENV: 'development', ANJOLAV_PDV_ENABLED: 'true', ANJOLAV_PDV_DOMESTIC_RECEIPT_ENABLED: 'true' })).pdvDomesticReceiptEnabled, true);
+});

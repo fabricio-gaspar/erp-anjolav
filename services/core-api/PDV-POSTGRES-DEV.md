@@ -1,5 +1,7 @@
 # API PostgreSQL: ROL/PDV em desenvolvimento
 
+> A revisão do recebimento experimental e suas limitações estão em [PDV-RECEBIMENTO-DOMESTICO-DEV.md](./PDV-RECEBIMENTO-DOMESTICO-DEV.md). Os contratos e guards legados descritos abaixo foram preservados.
+
 Checkout base `db4fa730064b39e328ca010d74d78ae27acba4c2`. Alterações locais, **não implantadas, não testadas e não conectadas a banco**. `ANJOLAV_PDV_ENABLED` é `false` por padrão; se for `true` com `ANJOLAV_APP_ENV=production`, a configuração falha. A flag não substitui a revisão do banco descrita abaixo.
 
 ## Contratos preparados

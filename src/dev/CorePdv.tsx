@@ -11,6 +11,7 @@ import { CorePdvPaymentFields, newPaymentDraft, parsePaymentDrafts, type Payment
 import { CorePdvCartItem, newCartRow, type PdvCartRow } from "./CorePdvCartItem";
 import { corePdvQueueChannel, enqueueCorePdv, listCorePdvQueue, removeConfirmedCorePdv, syncCorePdvQueue, type QueueEntry } from "@/lib/corePdvQueue";
 import type { PdvSaleRequest } from "@/lib/pdvSale";
+import { loadReceipt, saveReceipt, type PendingReceipt } from "@/lib/corePdvPendingReceipt";
 import { getCanonicalPdvPath, getPdvFrontPath } from "@/lib/authorization";
 import { useCoreAuth } from "./CoreAuthProvider";
 import { coreCustomerDirectoryEnabled, coreFilesEnabled, corePdvFinancialReadsEnabled, coreProductionEnabled, coreStockEnabled } from "./coreDevMode";
@@ -33,6 +34,7 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
   const pdvPath = getCanonicalPdvPath(area);
   const moduleNavigation = { state: { pdvReturnTo: createPath({ pathname: `${pdvPath}/rol`, search, hash }) } };
   const scope = { tenantId, area };
+  const domesticReceiptEnabled = area === "residencial" && import.meta.env.VITE_DEV_PDV_DOMESTIC_RECEIPT === "core";
   const [busy, setBusy] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(pdvBrowserOnline);
   const lock = useRef(false);
@@ -40,6 +42,7 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
   const [notice, setNotice] = useState("");
   const [uncertain, setUncertain] = useState(loadPending);
   const [reconciled, setReconciled] = useState(false);
+  const [pendingReceipt, setPendingReceipt] = useState<PendingReceipt | null>(() => domesticReceiptEnabled ? loadReceipt(auth.state.accountId, tenantId, area) : null);
   const [customerTerm, setCustomerTerm] = useState("");
   const customerTermRef = useRef("");
   const [customers, setCustomers] = useState<CustomerSearchItem[]>([]);
@@ -206,10 +209,39 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
     await run(async () => {
       if (!selected || cashLoading || cashError || !cashRegisters.some(register => register.id === cashId)) throw new CorePdvError("Selecione um caixa aberto disponível e um ROL.", 400, false);
       const payment = parsePaymentDrafts(payments);
-      await auth.pdv(client => client.receive(scope, { orderId: selected.id, cashRegisterId: cashId, moment, payment, idempotencyKey: `pdv:receipt:${crypto.randomUUID()}` }));
+      if (!domesticReceiptEnabled) {
+        await auth.pdv(client => client.receive(scope, { orderId: selected.id, cashRegisterId: cashId, moment, payment, idempotencyKey: `pdv:receipt:${crypto.randomUUID()}` }));
+        setPayments([newPaymentDraft()]); setOrders(previous => previous.filter(order => order.id !== selected.id));
+        setSelected(null); setItems([]); setNotice("Pagamento registrado pela API. Pesquise novamente para conferir o saldo.");
+        return;
+      }
+      if (!actorId) throw new CorePdvError("Sessão indisponível.", 401, false);
+      const pending: PendingReceipt = { actorId, tenantId, area, request: { orderId: selected.id, cashRegisterId: cashId, moment, payment, idempotencyKey: `pdv:receipt:${crypto.randomUUID()}` } };
+      if (!saveReceipt(pending)) throw new CorePdvError("Não foi possível preparar a recuperação do pagamento.", 400, false);
+      setPendingReceipt(pending);
+      try { await auth.pdv(client => client.receiveDomestic(scope, pending.request)); }
+      catch (caught) {
+        if (caught instanceof CorePdvError && !caught.uncertain && caught.status !== 409) { saveReceipt(null); setPendingReceipt(null); }
+        throw caught;
+      }
+      if (!saveReceipt(null)) throw new Error("Pagamento confirmado, mas não foi possível limpar o registro local; confira antes de continuar.");
+      setPendingReceipt(null);
       setPayments([newPaymentDraft()]); setOrders(previous => previous.filter(order => order.id !== selected.id));
       setSelected(null); setItems([]); setNotice("Pagamento registrado pela API. Pesquise novamente para conferir o saldo.");
     }, true);
+  }
+
+  async function retryReceipt() {
+    if (lock.current || !domesticReceiptEnabled || !pendingReceipt || !actorId || pendingReceipt.actorId !== actorId ||
+        pendingReceipt.tenantId !== tenantId || pendingReceipt.area !== area || !pdvBrowserOnline()) return;
+    lock.current = true; setBusy(true); setError(""); setNotice("");
+    try {
+      await auth.pdv(client => client.receiveDomestic(scope, pendingReceipt.request));
+      if (!saveReceipt(null) || !setPending(false)) throw new Error("Pagamento confirmado, mas não foi possível limpar o registro local; confira antes de continuar.");
+      setPendingReceipt(null); setUncertain(false); setReconciled(false); setSelected(null); setItems([]); setOrders([]);
+      setPayments([newPaymentDraft()]); setNotice("Pagamento confirmado. Pesquise o ROL novamente para conferir o saldo.");
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Operação indisponível."); }
+    finally { lock.current = false; setBusy(false); }
   }
 
   return <main className="pdv-app-shell mx-auto max-w-5xl space-y-5 p-5 text-foreground">
@@ -235,7 +267,7 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
     {!browserOnline && <p role="status" className="rounded border border-amber-600 p-3">Sem conexão detectada. Pagamentos e baixas estão bloqueados. Se a fila estiver autorizada, o atendimento pode ser salvo como pendente, sem criar um ROL.</p>}
     {error && <p role="alert" className="rounded border border-destructive p-3 text-destructive">{error}</p>}
     {notice && <p role="status" className="rounded border p-3">{notice}</p>}
-    {uncertain && <div role="alert" className="space-y-2 rounded border border-amber-600 p-3"><p>O resultado de uma escrita é incerto ou já foi registrado. Novas escritas estão bloqueadas. Consulte o ROL e o caixa por fonte confiável antes de continuar; não repita o lançamento automaticamente.</p><label className="block"><input type="checkbox" checked={reconciled} onChange={event => setReconciled(event.target.checked)} /> Conferi o resultado do atendimento e do caixa.</label><Button variant="outline" disabled={!reconciled || busy || !browserOnline} onClick={() => { if (!pdvBrowserOnline()) { setBrowserOnline(false); return; } if (setPending(false)) { setUncertain(false); setReconciled(false); } }}>Liberar após conferência</Button></div>}
+    {uncertain && <div role="alert" className="space-y-2 rounded border border-amber-600 p-3"><p>O resultado de uma escrita é incerto ou já foi registrado. Novas escritas estão bloqueadas. Consulte o ROL e o caixa por fonte confiável antes de continuar; não repita o lançamento automaticamente.</p>{pendingReceipt && <div><p>O reenvio usa os mesmos dados e a mesma chave; se o servidor ainda não tiver recebido, poderá concluir o pagamento.</p><Button type="button" variant="outline" disabled={busy || !browserOnline} onClick={() => void retryReceipt()}>Reenviar o mesmo pagamento</Button></div>}<label className="block"><input type="checkbox" checked={reconciled} onChange={event => setReconciled(event.target.checked)} /> Conferi o resultado do atendimento e do caixa.</label><Button variant="outline" disabled={!reconciled || busy || !browserOnline} onClick={() => { if (!pdvBrowserOnline()) { setBrowserOnline(false); return; } if (saveReceipt(null) && setPending(false)) { setPendingReceipt(null); setUncertain(false); setReconciled(false); } }}>Liberar após conferência</Button></div>}
     <section className="space-y-3 rounded-lg border p-4"><h2 className="text-lg font-bold">Consultar ROL</h2><form className="flex gap-2" onSubmit={event => { event.preventDefault(); void run(() => searchOrders()); }}><Input aria-label="Número do ROL ou cliente" value={term} onChange={event => setTerm(event.target.value)} placeholder="Número do ROL ou nome do cliente" maxLength={120} /><Button disabled={busy}>Buscar</Button></form>
       <div className="space-y-2">{orders.map(order => <button type="button" className="block w-full rounded border p-3 text-left hover:bg-muted" key={order.id} disabled={busy} onClick={() => void run(() => loadItems(order))}><strong>{order.numero}</strong> · {order.cliente.nome_fantasia || order.cliente.razao_social} · {order.status} · total {order.valor_total} · pago {order.valor_pago}</button>)}</div>
       {next && <Button variant="outline" disabled={busy} onClick={() => void run(() => searchOrders(next))}>Mais ROLs</Button>}
