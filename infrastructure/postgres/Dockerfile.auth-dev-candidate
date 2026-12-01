@@ -1,0 +1,7 @@
+FROM anjolav/core-api:dev-proprio-fixed
+USER root
+COPY package.json package-lock.json /app/
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY src/crypto.mjs src/auth-service.mjs src/legacy-bcrypt-policy.mjs /app/src/
+RUN chown node:node /app/src/crypto.mjs /app/src/auth-service.mjs /app/src/legacy-bcrypt-policy.mjs
+USER node
