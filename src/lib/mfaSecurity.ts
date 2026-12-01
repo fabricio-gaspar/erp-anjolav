@@ -1,5 +1,7 @@
 import type { Factor } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { normalizeTotpCode } from "@/lib/totpCode";
+export { normalizeTotpCode } from "@/lib/totpCode";
 
 export interface MfaState {
   factors: Factor<"totp">[];
@@ -12,10 +14,6 @@ export interface TotpEnrollment {
   factorId: string;
   uri: string;
   secret: string;
-}
-
-export function normalizeTotpCode(value: string): string {
-  return value.replace(/\D/g, "").slice(0, 6);
 }
 
 export async function loadMfaState(): Promise<MfaState> {

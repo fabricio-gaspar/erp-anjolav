@@ -57,6 +57,8 @@ import { clientClassificationMatchesArea } from "@/lib/operations";
 import { useProdutos, Produto } from "@/hooks/useProdutos";
 import { usePrecosEspeciais } from "@/hooks/useProdutos";
 import { useBuscaClientesPdv } from "@/hooks/useBuscaClientesPdv";
+import { PdvCustomerResultRows } from "@/components/caixa/PdvCustomerResultRows";
+import { PdvCustomerSearchField } from "@/components/caixa/PdvCustomerSearchField";
 import { useClienteById, useConfiguracaoPagamentoCliente, useEnderecoCliente } from "@/hooks/useClientes";
 import { useCaixaAberto } from "@/hooks/useCaixa";
 import { ItemDetalhesModal } from "@/components/caixa/ItemDetalhesModal";
@@ -1768,19 +1770,15 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
                       }}
                     >
                       <Search className="h-4 w-4" />
-                      <Input
-                        aria-label="Buscar cliente por nome, telefone ou CPF"
+                      <PdvCustomerSearchField
                         id="pdv-client-search"
                         ref={clientSearchRef}
-                        placeholder="Buscar por nome, telefone ou CPF..."
                         value={clientSearch}
-                        onChange={(event) => {
-                          setClientSearch(event.target.value);
+                        onValueChange={(value) => {
+                          setClientSearch(value);
                           setShowClientList(true);
                         }}
                         onFocus={() => setShowClientList(true)}
-                        skipUppercase
-                        className="pl-10 text-sm"
                       />
                       {showClientList && (
                         <div className="pdv-customer-result-list">
@@ -1790,7 +1788,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
                             <p className="p-3 text-center text-sm text-muted-foreground">Carregando clientes…</p>
                           ) : lookup.isError ? (
                             <div className="space-y-2 p-3 text-center text-sm text-destructive">
-                              <p>Não foi possível carregar os clientes.</p>
+                              <p>{lookup.authRequired ? "Entre na API própria com o mesmo funcionário e empresa para buscar clientes." : lookup.offlineAuthorizationRequired ? "Faça uma busca online nesta operação antes de usar o catálogo offline." : "Não foi possível carregar os clientes."}</p>
                               <Button type="button" size="sm" variant="outline" onClick={() => void lookup.refetch()}>Tentar novamente</Button>
                             </div>
                           ) : !offlineRuntime.isOperationalOnline && !lookup.catalogoLocal?.length ? (
@@ -1801,14 +1799,7 @@ const PdvAtendimento = ({ mode }: { mode: PdvServiceMode }) => {
                               {canCreateClient && <Button type="button" size="sm" onClick={() => setShowFullClientModal(true)}><UserPlus className="mr-2 h-4 w-4" />Cadastrar novo cliente</Button>}
                             </div>
                           ) : (
-                            lookup.clientes.map((cliente) => (
-                              <button key={cliente.id} type="button" onClick={() => selectClient(cliente.id)}>
-                                <span className="min-w-0">
-                                  <span className="block truncate text-sm font-semibold">{cliente.nome_fantasia || cliente.razao_social}</span>
-                                  <span className="block truncate text-[11px] text-muted-foreground">{cliente.cpf_cnpj || "Sem documento"} · {cliente.telefone || "Sem telefone"}</span>
-                                </span>
-                              </button>
-                            ))
+                            <PdvCustomerResultRows clients={lookup.clientes} onSelect={selectClient} />
                           )}
                           {canCreateClient && clientSearch.trim() && (
                             <button type="button" className="text-xs font-semibold text-primary" onClick={() => navigate(`${selectorPath}/clientes?q=${encodeURIComponent(clientSearch.trim())}`, {

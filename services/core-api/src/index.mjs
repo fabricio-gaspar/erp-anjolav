@@ -1,6 +1,7 @@
 import process from "node:process";
 import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
+import { createPdvService } from "./pdv-service.mjs";
 import { createCustomerService } from "./customer-service.mjs";
 import { createCatalogService } from "./catalog-service.mjs";
 import { createFileService } from "./file-service.mjs";
@@ -13,6 +14,7 @@ const config = loadConfig();
 const pool = createPool(config);
 const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
+const pdv = config.pdvEnabled ? createPdvService({ authService: auth }) : null;
 const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
 const files = config.privateFilesEnabled
@@ -21,7 +23,7 @@ const files = config.privateFilesEnabled
       directory: config.privateFilesDirectory, maxObjectBytes: 8 * 1024 * 1024,
     }) })
   : null;
-const server = createApiServer({ auth, customers, catalog, files, config, pool });
+const server = createApiServer({ auth, customers, pdv, catalog, files, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
@@ -34,7 +36,8 @@ try {
   process.exit(1);
 }
 
-server.listen(config.port, "0.0.0.0", () => {
+// Enabled private-file integration is intentionally confined to local HTTP.
+server.listen(config.port, config.privateFilesEnabled ? "127.0.0.1" : "0.0.0.0", () => {
   console.info("api_started", { environment: config.appEnvironment, port: config.port, poolMax: config.dbPoolMax });
 });
 

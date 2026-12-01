@@ -7,6 +7,8 @@ import { clientCatalogQuery } from "@/lib/clientCatalogQuery";
 import { clientClassificationMatchesArea } from "@/lib/operations";
 import { supabase } from "@/integrations/supabase/client";
 import type { Cliente } from "@/hooks/useClientes";
+import { usePdvCustomerOnlineSearch } from "@/hooks/usePdvCustomerOnlineSearch";
+import { usePdvCustomerApiSession } from "@/contexts/PdvCustomerApiContext";
 
 type ResumoCliente = Pick<Cliente, "id" | "razao_social" | "nome_fantasia" | "cpf_cnpj" | "telefone" | "email">;
 
@@ -33,9 +35,16 @@ function buscarLocal(clientes: Cliente[], termo: string, area: string): ResumoCl
 }
 
 export function useBuscaClientesPdv(busca: string, enabled = true) {
-  const { user, activeTenant } = useAuth();
+  const { user, funcionario, activeTenant } = useAuth();
+  const apiSession = usePdvCustomerApiSession();
+  const useCore = import.meta.env.DEV && import.meta.env.VITE_DEV_PDV_CUSTOMER_PROVIDER === "core";
+  const coreAuthorized = Boolean(apiSession && user && funcionario && activeTenant &&
+    apiSession.employeeId.toLowerCase() === funcionario.id.toLowerCase() && apiSession.tenantId.toLowerCase() === activeTenant.id.toLowerCase() &&
+    Date.now() < apiSession.expiresAt);
   const { activeArea } = useWorkspace();
   const { isOperationalOnline } = useOfflineRuntime();
+  const offlineAuthorizationRequired = Boolean(useCore && coreAuthorized && !isOperationalOnline && !apiSession?.offlineAreas.includes(activeArea));
+  const canSearch = !useCore || (coreAuthorized && !offlineAuthorizationRequired);
   const termo = busca.trim();
   const [termoEstavel, setTermoEstavel] = useState("");
   useEffect(() => {
@@ -44,26 +53,36 @@ export function useBuscaClientesPdv(busca: string, enabled = true) {
   }, [termo]);
   // O pacote offline possui sua própria atualização em segundo plano.
   const local = useQuery({ ...clientCatalogQuery(user?.id, activeTenant?.id, activeArea), enabled: false });
-  const resultadosLocais = useMemo(() => !isOperationalOnline && enabled && local.data
-    ? buscarLocal(local.data, termo, activeArea) : [], [isOperationalOnline, enabled, local.data, termo, activeArea]);
-  const online = useQuery({
-    queryKey: ["client-directory", "pdv", user?.id, activeTenant?.id, activeArea, termoEstavel],
-    enabled: enabled && isOperationalOnline && Boolean(user && activeTenant && activeArea !== "central" && termo && termo === termoEstavel),
-    staleTime: 30_000,
-    queryFn: async ({ signal }) => {
-      if (!activeTenant || !user || activeArea === "central" || !termoEstavel) return [];
+  const resultadosLocais = useMemo(() => canSearch && !isOperationalOnline && enabled && local.data
+    ? buscarLocal(local.data, termo, activeArea) : [], [canSearch, isOperationalOnline, enabled, local.data, termo, activeArea]);
+  const online = usePdvCustomerOnlineSearch({
+    actorId: user?.id,
+    tenantId: activeTenant?.id,
+    area: activeArea,
+    term: termoEstavel,
+    enabled: canSearch && enabled && isOperationalOnline && Boolean(termo && termo === termoEstavel),
+    cacheScope: useCore ? apiSession?.cacheScope ?? "no-auth" : undefined,
+    staleTimeMs: useCore ? 0 : undefined,
+    gcTimeMs: useCore ? 0 : undefined,
+    search: async ({ tenantId, area, term }, signal) => {
+      if (useCore) {
+        if (!coreAuthorized || !apiSession || Date.now() >= apiSession.expiresAt) throw new Error("Autenticação da API necessária.");
+        return (await apiSession.search({ tenantId, area, term }, signal)).items;
+      }
       const { data, error } = await supabase.rpc("buscar_clientes_pdv", {
-        _empresa: activeTenant.id, _area: activeArea, _termo: termoEstavel,
+        _empresa: tenantId, _area: area, _termo: term,
       }).abortSignal(signal);
       if (error) throw error;
       return (data ?? []) as ResumoCliente[];
     },
   });
   return {
-    clientes: isOperationalOnline ? (termo === termoEstavel ? online.data ?? [] : []) : resultadosLocais,
-    isLoading: isOperationalOnline && Boolean(termo) && (termo !== termoEstavel || online.isLoading),
-    isError: isOperationalOnline && termo === termoEstavel && online.isError,
+    clientes: !canSearch ? [] : isOperationalOnline ? (termo === termoEstavel ? online.data ?? [] : []) : resultadosLocais,
+    isLoading: canSearch && isOperationalOnline && Boolean(termo) && (termo !== termoEstavel || online.isLoading || (useCore && online.isFetching)),
+    isError: (!canSearch && enabled && Boolean(termo)) || (isOperationalOnline && termo === termoEstavel && online.isError),
+    authRequired: useCore && !coreAuthorized,
+    offlineAuthorizationRequired,
     refetch: online.refetch,
-    catalogoLocal: local.data,
+    catalogoLocal: canSearch ? local.data : undefined,
   };
 }

@@ -1,0 +1,33 @@
+// The deployed DEV build must explicitly name its HTTPS origin. Production-mode
+// builds never enable this path even if a feature flag is accidentally present.
+const PRODUCTION_HOST = "anjolav-erp.fabriciogasparr.chatgpt.site";
+export const coreDevRequested = () => import.meta.env.MODE === "development" && import.meta.env.VITE_DEV_AUTH_PROVIDER === "core";
+export const coreDevEnabled = () => coreDevRequested() && import.meta.env.VITE_APP_ENV === "development";
+export function localFilesOriginAllowed(): boolean {
+  try {
+    const api = new URL(import.meta.env.VITE_CORE_API_DEV_ORIGIN || "");
+    return window.location.protocol === "http:" && api.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && api.hostname === window.location.hostname &&
+      !api.username && !api.password && api.pathname === "/" && !api.search && !api.hash;
+  } catch { return false; }
+}
+export const coreFilesEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" && localFilesOriginAllowed();
+
+export function coreDevOrigin(): string {
+  if (!coreDevEnabled()) throw new Error("Autenticação própria indisponível neste ambiente.");
+  const configured = import.meta.env.VITE_CORE_API_DEV_ORIGIN?.trim();
+  if (!configured) throw new Error("Configure a origem da API DEV para iniciar o acesso próprio.");
+  const url = new URL(configured);
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("Informe apenas a origem da API, sem caminho ou credenciais.");
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  if (local) {
+    if (url.hostname !== window.location.hostname || !["http:", "https:"].includes(url.protocol)) throw new Error("A API deve usar o mesmo endereço local do navegador.");
+  } else {
+    const frontend = import.meta.env.VITE_DEV_FRONTEND_ORIGIN?.trim();
+    if (!frontend || window.location.protocol !== "https:" || window.location.hostname === PRODUCTION_HOST ||
+        frontend !== window.location.origin || url.origin !== window.location.origin) {
+      throw new Error("A origem DEV HTTPS autorizada e a API devem coincidir; produção permanece bloqueada.");
+    }
+  }
+  return url.origin;
+}

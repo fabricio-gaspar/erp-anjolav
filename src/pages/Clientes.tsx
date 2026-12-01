@@ -28,8 +28,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Archive, ArrowLeft, Building2, ChevronLeft, ChevronRight, Download, Eye, History, Loader2, Mail, MoreHorizontal, Pencil, Phone, Plus, RotateCcw, Search, Trash2, User } from "lucide-react";
+import { Archive, ArrowLeft, Building2, ChevronLeft, ChevronRight, Download, Eye, History, Loader2, Mail, MoreHorizontal, Pencil, Phone, Plus, RotateCcw, Trash2, User } from "lucide-react";
 import { ClienteDadosBasicos } from "@/components/clientes/ClienteDadosBasicos";
+import { ClienteDirectorySearch } from "@/components/clientes/ClienteDirectorySearch";
 import { ClienteEndereco } from "@/components/clientes/ClienteEndereco";
 import { ClienteContrato } from "@/components/clientes/ClienteContrato";
 import { ClienteCondicoes } from "@/components/clientes/ClienteCondicoes";
@@ -328,16 +329,7 @@ const Clientes = () => {
             <div className={cn(isPdvClientWorkspace && "pdv-client-list-layout")}>
             <div className="content-panel space-y-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <div className="relative min-w-0 flex-1">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder="Nome, CPF/CNPJ ou telefone..."
-                    value={searchTerm}
-                    onChange={(event) => updateDirectoryParams({ query: event.target.value })}
-                    className="h-10 bg-background pl-9"
-                    aria-label="Pesquisar clientes por nome, CPF, CNPJ ou telefone"
-                  />
-                </div>
+                <ClienteDirectorySearch value={searchTerm} onValueChange={(value) => updateDirectoryParams({ query: value })} />
 
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <div className="flex h-10 items-center gap-2 rounded-lg border bg-muted/20 px-3 text-sm font-medium text-muted-foreground" aria-label={`Escopo ${areaLabel}`}>

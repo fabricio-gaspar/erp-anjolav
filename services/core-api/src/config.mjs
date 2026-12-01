@@ -65,6 +65,9 @@ export function loadConfig(environment = process.env) {
     fail("ANJOLAV_APP_ENV deve ser development, test ou production.");
   }
 
+  const pdvEnabled = boolean(environment.ANJOLAV_PDV_ENABLED, false, "ANJOLAV_PDV_ENABLED");
+  if (pdvEnabled && appEnvironment === "production") fail("O PDV em migração não está habilitado para produção.");
+
   const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
   if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
 
@@ -87,6 +90,17 @@ export function loadConfig(environment = process.env) {
   const cookieSecure = boolean(environment.COOKIE_SECURE, appEnvironment === "production", "COOKIE_SECURE");
   if (appEnvironment === "production" && !cookieSecure) fail("produção exige COOKIE_SECURE=true.");
   if (cookieSecure && appOrigin.startsWith("http://")) fail("COOKIE_SECURE exige APP_ORIGIN HTTPS.");
+  const corsOrigins = originSet(environment.CORS_ORIGINS, appOrigin);
+  const trustProxy = boolean(environment.TRUST_PROXY, false, "TRUST_PROXY");
+  if (privateFilesEnabled) {
+    const localHttp = (value) => {
+      const candidate = new URL(value);
+      return candidate.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(candidate.hostname);
+    };
+    if (trustProxy || !localHttp(appOrigin) || [...corsOrigins].some((value) => !localHttp(value))) {
+      fail("Arquivos privados exigem origens HTTP locais e TRUST_PROXY=false.");
+    }
+  }
 
   const mfaEncryptionKey = Buffer.from(requiredSecret(environment, "MFA_ENCRYPTION_KEY", 43), "base64");
   if (mfaEncryptionKey.length !== 32) fail("MFA_ENCRYPTION_KEY deve ser uma chave Base64 de 32 bytes.");
@@ -103,10 +117,11 @@ export function loadConfig(environment = process.env) {
     appEnvironment,
     appOrigin,
     catalogReadEnabled,
+    pdvEnabled,
     authTokenDelivery: deliveryMode,
     authTokenPepper: requiredSecret(environment, "AUTH_TOKEN_PEPPER"),
     cookieSecure,
-    corsOrigins: originSet(environment.CORS_ORIGINS, appOrigin),
+    corsOrigins,
     databaseSsl: boolean(environment.DATABASE_SSL, false, "DATABASE_SSL"),
     databaseUrl,
     dbPoolMax: integer(environment.DB_POOL_MAX, 8, { min: 1, max: 24, name: "DB_POOL_MAX" }),
@@ -121,6 +136,6 @@ export function loadConfig(environment = process.env) {
     refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),
     requestBodyLimitBytes: integer(environment.REQUEST_BODY_LIMIT_BYTES, 65_536, { min: 1_024, max: 1_048_576, name: "REQUEST_BODY_LIMIT_BYTES" }),
     requestTimeoutMs: integer(environment.REQUEST_TIMEOUT_MS, 15_000, { min: 1_000, max: 60_000, name: "REQUEST_TIMEOUT_MS" }),
-    trustProxy: boolean(environment.TRUST_PROXY, false, "TRUST_PROXY"),
+    trustProxy,
   });
 }

@@ -1,6 +1,6 @@
 import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
-import { normalizeTotpCode } from "@/lib/mfaSecurity";
+import { normalizeTotpCode } from "@/lib/totpCode";
 
 interface MfaCodeInputProps {
   value: string;

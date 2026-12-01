@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath, URL } from "node:url";
@@ -17,6 +17,13 @@ function resolveSupabase(mode: string) {
   const ref = env.VITE_SUPABASE_PROJECT_ID?.trim();
   const url = env.VITE_SUPABASE_URL?.trim();
   const key = env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
+  // Core-only DEV must not require or silently contact Supabase.
+  // Empty values fail closed if an unported Supabase module is imported.
+  if (mode === "development" && appEnv === "development" && env.VITE_DEV_AUTH_PROVIDER === "core") {
+    if (env.VITE_DEV_PDV_CUSTOMER_PROVIDER === "core") throw new Error("Selecione apenas um modo de integração DEV.");
+    if (ref === PRODUCTION_PROJECT_REF || url?.includes(PRODUCTION_PROJECT_REF)) throw new Error("Conexão ao banco de produção bloqueada no desenvolvimento.");
+    return { url: "", key: "" };
+  }
   if (!ref || !url || !key) {
     throw new Error("Configure explicitamente VITE_SUPABASE_PROJECT_ID, VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY; não há fallback para produção.");
   }
@@ -46,8 +53,38 @@ function resolveSupabase(mode: string) {
   return { url, key };
 }
 
+function coreDevEntry(): Plugin {
+  return {
+    name: "anjolav-core-dev-entry",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        const original = '<script type="module" src="/src/main.tsx"></script>';
+        if (!html.includes(original)) throw new Error("Entrada do frontend não corresponde ao esperado.");
+        return html.replace(original, '<script type="module" src="/src/coreDevMain.tsx"></script>');
+      },
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
+  const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
+  const coreOnly = mode === "development" && env.VITE_APP_ENV === "development" && env.VITE_DEV_AUTH_PROVIDER === "core";
+  if (coreOnly) {
+    let api: URL;
+    try { api = new URL(env.VITE_CORE_API_DEV_ORIGIN || ""); }
+    catch { throw new Error("Configure VITE_CORE_API_DEV_ORIGIN para o frontend DEV."); }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(api.hostname);
+    if (api.username || api.password || api.pathname !== "/" || api.search || api.hash ||
+        (local ? !["http:", "https:"].includes(api.protocol) : api.protocol !== "https:" ||
+          api.hostname === "anjolav-erp.fabriciogasparr.chatgpt.site" || env.VITE_DEV_FRONTEND_ORIGIN !== api.origin)) {
+      throw new Error("Configure uma origem DEV válida e, fora de localhost, a mesma origem HTTPS para frontend e API.");
+    }
+    if (env.VITE_DEV_ORDER_ATTACHMENTS === "core") {
+      throw new Error("Anexos próprios indisponíveis: a API ainda não possui contrato de listagem compatível.");
+    }
+  }
   const target = resolveSupabase(mode);
   return {
   server: {
@@ -58,8 +95,9 @@ export default defineConfig(({ mode }) => {
     },
   },
   plugins: [
+    ...(coreOnly ? [coreDevEntry()] : []),
     react(),
-    VitePWA({
+    !coreOnly && VitePWA({
       registerType: "autoUpdate",
       injectRegister: "auto",
       includeAssets: ["favicon.ico", "anjolav-pwa-icon.svg"],

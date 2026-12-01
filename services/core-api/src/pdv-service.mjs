@@ -1,0 +1,356 @@
+import { ApiError } from "./auth-service.mjs";
+
+// This module uses fixed SQL and the existing transaction established by auth.
+// None of these checks grants access or releases a function from quarantine.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const KEY = /^[A-Za-z0-9:._-]{8,180}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const failure = () => new ApiError(400, "invalid_request", "Parâmetros do PDV inválidos.");
+const forbidden = () => new ApiError(403, "pdv_forbidden", "Operação não autorizada nesta empresa e área.");
+const unavailable = () => new ApiError(503, "pdv_security_unavailable", "Segurança do PDV indisponível.");
+const missing = () => new ApiError(404, "pdv_record_not_found", "Registro indisponível.");
+const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+function keys(x, allowed) { if (!object(x) || Object.keys(x).some((k) => !allowed.includes(k))) throw failure(); }
+function id(x) { if (typeof x !== "string" || !UUID.test(x)) throw failure(); return x.toLowerCase(); }
+function optionalId(x) { return x == null || x === "" ? null : id(x); }
+function text(x, max, optional = false) {
+  if (optional && (x == null || x === "")) return null;
+  if (typeof x !== "string" || x.includes("\0") || x.trim().length > max || (!optional && !x.trim())) throw failure();
+  return x.trim() || null;
+}
+function date(x, optional = false) {
+  if (optional && (x == null || x === "")) return null;
+  if (typeof x !== "string" || !DATE.test(x)) throw failure();
+  const d = new Date(`${x}T00:00:00Z`);
+  if (!Number.isFinite(d.valueOf()) || d.toISOString().slice(0, 10) !== x) throw failure();
+  return x;
+}
+function money(x, allowZero = true) {
+  if (typeof x !== "number" || !Number.isFinite(x) || x < 0 || (!allowZero && x === 0) || x > 9999999.99 ||
+      Math.abs(x * 100 - Math.round(x * 100)) > 1e-6) throw failure();
+  return x;
+}
+function payment(x, requireAmount = true) {
+  keys(x, ["method", "amount", "amountReceived", "installments", "brand", "nsu", "authorizationCode"]);
+  if (!["DINHEIRO", "PIX", "CARTAO_CREDITO", "CARTAO_DEBITO"].includes(x.method)) throw failure();
+  const amount = x.amount == null && !requireAmount ? null : money(x.amount, false);
+  const installments = x.installments ?? 1;
+  if (!Number.isInteger(installments) || installments < 1 || installments > 24 ||
+      (x.method !== "CARTAO_CREDITO" && installments !== 1)) throw failure();
+  const received = x.method === "DINHEIRO" ? money(x.amountReceived, false) : null;
+  if (received !== null && amount !== null && received < amount) throw failure();
+  const brand = text(x.brand, 50, true)?.toUpperCase() ?? null;
+  if (x.method.startsWith("CARTAO_") && brand && !["VISA", "MASTERCARD", "ELO", "AMEX", "HIPERCARD", "OUTRA"].includes(brand)) throw failure();
+  return { metodo: x.method, valor: amount, valor_recebido: received, parcelas: installments,
+    bandeira: x.method.startsWith("CARTAO_") ? (brand ?? "OUTRA") : null,
+    nsu: x.method.startsWith("CARTAO_") ? (text(x.nsu, 100, true) ?? "NAO_INFORMADO") : null,
+    codigo_autorizacao: text(x.authorizationCode, 100, true) };
+}
+function paymentList(x, required = false) {
+  if (x == null && !required) return null;
+  if (Array.isArray(x)) {
+    if (x.length < 2 || x.length > 4) throw failure();
+    return x.map((p) => payment(p));
+  }
+  return payment(x, required);
+}
+function saleInput(x) {
+  keys(x, ["accessToken", "tenantId", "area", "clientId", "cashRegisterId", "deliveryDate", "urgent",
+    "urgencyPercentage", "discountAmount", "driverId", "vehicleId", "items", "payment", "idempotencyKey",
+    "intakeDate", "notes", "receiptMode", "deliveryMode", "addressSnapshot", "deliveryFee", "capacityOverride"]);
+  const clientId = id(x.clientId), cashRegisterId = optionalId(x.cashRegisterId);
+  if (typeof x.urgent !== "boolean" || (x.capacityOverride !== undefined && typeof x.capacityOverride !== "boolean")) throw failure();
+  const urgency = money(x.urgencyPercentage), discount = money(x.discountAmount), fee = money(x.deliveryFee ?? 0);
+  if (urgency > 100 || (!x.urgent && urgency !== 0) || (typeof x.idempotencyKey !== "string" || !KEY.test(x.idempotencyKey))) throw failure();
+  if (!Array.isArray(x.items) || x.items.length < 1 || x.items.length > 200) throw failure();
+  const items = x.items.map((item) => {
+    keys(item, ["produto_id", "quantidade", "cor_item", "marca_item", "avarias", "posicao_prateleira", "observacoes"]);
+    if (typeof item.quantidade !== "number" || !Number.isFinite(item.quantidade) || item.quantidade <= 0 || item.quantidade > 999) throw failure();
+    return { produto_id: id(item.produto_id), quantidade: item.quantidade,
+      cor_item: text(item.cor_item, 100, true), marca_item: text(item.marca_item, 100, true),
+      avarias: text(item.avarias, 1000, true), posicao_prateleira: text(item.posicao_prateleira, 100, true),
+      observacoes: text(item.observacoes, 1000, true) };
+  });
+  const paid = paymentList(x.payment);
+  if (paid && !cashRegisterId) throw failure();
+  const receiptMode = x.receiptMode ?? "balcao", deliveryMode = x.deliveryMode ?? "balcao";
+  if (!["balcao", "coleta"].includes(receiptMode) || !["balcao", "entrega"].includes(deliveryMode) ||
+      (deliveryMode !== "entrega" && fee !== 0)) throw failure();
+  const address = x.addressSnapshot ?? {};
+  const limits = { cep: 20, logradouro: 200, numero: 30, complemento: 120, bairro: 120, cidade: 120, uf: 2, pais: 80 };
+  keys(address, [...Object.keys(limits), "latitude", "longitude"]);
+  const snapshot = {};
+  for (const [name, max] of Object.entries(limits)) {
+    const value = text(address[name], max, true);
+    if (value !== null) snapshot[name] = name === "uf" ? value.toUpperCase() : value;
+  }
+  for (const [name, limit] of [["latitude", 90], ["longitude", 180]]) {
+    if (address[name] == null || address[name] === "") continue;
+    const value = Number(address[name]);
+    if (!Number.isFinite(value) || Math.abs(value) > limit) throw failure();
+    snapshot[name] = value;
+  }
+  if ((receiptMode === "coleta" || deliveryMode === "entrega") && (!snapshot.logradouro || !snapshot.cidade || !snapshot.uf)) throw failure();
+  return { clientId, cashRegisterId, deliveryDate: date(x.deliveryDate), urgent: x.urgent, urgency, discount,
+    driverId: optionalId(x.driverId), vehicleId: optionalId(x.vehicleId), items, paid, key: x.idempotencyKey,
+    intakeDate: date(x.intakeDate, true), notes: text(x.notes, 500, true), receiptMode, deliveryMode,
+    snapshot, fee, override: x.capacityOverride === true };
+}
+
+// Context definitions were isolated by the earlier ACL laboratory stage.
+const CONTEXT = Object.freeze([
+  ["private.admin_mfa_satisfied(uuid)", "f8fd89367a9850a6951b349b1b176fec", true],
+  ["private.can_access_area(text)", "51c2b66924596bef78f881cd6e087172", true],
+  ["private.current_tenant_id()", "b89b7ae3e805d8a0df19c4c75f60c2de", true],
+  ["private.has_any_module_access(text[])", "1e7e54e6e31d05ea1bb45e9c07049cfd", true],
+  ["private.is_platform_admin(uuid)", "c342b17acbeee019a82eab52ee2113ac", true],
+  ["private.is_tenant_admin(uuid)", "355147c5fbf91d77052861b9e5475205", true],
+  ["private.is_tenant_admin_member(uuid)", "5b959d6ce6e39324ae99f8678c459690", true],
+  ["private.is_tenant_member(uuid)", "e6b02d9842d265883fe3f83861f958fb", true],
+  ["public.get_my_security_context()", "31fc39d704cc5500b588bf0938cd6449", true],
+  ["public.get_my_tenant_context()", "cf2e223366c016935f808a534e179799", true],
+  ["auth.uid()", "ea3b41bf29e2ad573067939329aa088e", false],
+  ["auth.jwt()", "20054548ba2003f61a6bcb472175700b", false],
+  ["private.current_authenticator_assurance_level()", "ac079341245725b781cce356ddff0fe9", false],
+]);
+async function guardContext(client) {
+  const { rows: [s] } = await client.query(`select exists (
+      select 1 from pg_roles r where r.rolname='anjolav_context_owner' and not r.rolcanlogin
+        and not r.rolsuper and not r.rolbypassrls and not r.rolcreaterole and not r.rolcreatedb and not r.rolreplication
+        and not exists (select 1 from pg_auth_members m where m.roleid=r.oid or m.member=r.oid)
+        and not exists (select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
+          where c.relowner=r.oid and c.relkind in ('r','p','v','m','f')
+            and n.nspname in ('public','private','auth','app_auth','storage'))) as owner_ok,
+    (select count(*) from unnest($1::text[],$2::text[],$3::boolean[]) e(signature,digest,definer)
+      left join pg_proc p on p.oid=to_regprocedure(e.signature)
+      where p.oid is null or p.prosecdef is distinct from e.definer
+        or md5(pg_get_functiondef(p.oid)) is distinct from e.digest
+        or (e.definer and pg_get_userbyid(p.proowner) is distinct from 'anjolav_context_owner')
+        or exists (select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+          where a.grantee=0 and a.privilege_type='EXECUTE')) as bad`,
+    [CONTEXT.map((x) => x[0]), CONTEXT.map((x) => x[1]), CONTEXT.map((x) => x[2])]);
+  if (s?.owner_ok !== true || s.bad !== "0") throw unavailable();
+}
+
+// Hashes from the local read-only origin inventory, with search_path=pg_catalog.
+// Exact bodies/owner/EXECUTE are necessary checks, not proof of safe dependencies.
+const DEFINERS = Object.freeze({
+  create: [
+    ["public.criar_pedido_atendimento_v2(uuid,uuid,date,boolean,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text,date,text,text,text,jsonb,numeric,boolean)", "16015f7da69bace3ad8ee2625ce4b9ae"],
+    ["public.criar_venda_pdv_com_taxa(uuid,uuid,date,boolean,numeric,numeric,numeric,uuid,uuid,jsonb,jsonb,uuid,text)", "2d01ded68a5cc4e0d38290323ac4c495"],
+    ["public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)", "4db725fe108e77452d80e1c2e18fd802"],
+    ["private.pdv_actor_allowed(uuid,uuid,text,text[])", "d3a96eeda8c4a8d5e02e1087e1e64a58"],
+    ["public.registrar_pagamentos_pdv_lote(uuid,uuid,text,jsonb,text,uuid)", "aa9b77fad20000a0486579c70695c1a9"],
+  ],
+  payment: [
+    ["public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)", "4db725fe108e77452d80e1c2e18fd802"],
+    ["private.pdv_actor_allowed(uuid,uuid,text,text[])", "d3a96eeda8c4a8d5e02e1087e1e64a58"],
+  ],
+  batch: [
+    ["public.registrar_pagamentos_pdv_lote(uuid,uuid,text,jsonb,text,uuid)", "aa9b77fad20000a0486579c70695c1a9"],
+    ["public.registrar_pagamento_pdv(uuid,uuid,text,numeric,numeric,integer,text,text,text,text,text,uuid)", "4db725fe108e77452d80e1c2e18fd802"],
+    ["private.pdv_actor_allowed(uuid,uuid,text,text[])", "d3a96eeda8c4a8d5e02e1087e1e64a58"],
+  ],
+  close: [["public.dar_baixa_rol_pdv(uuid)", "832104681a90c872b6f1a3e68c334c14"]],
+});
+
+async function guardDefiners(client, operation) {
+  // Search path is necessary for reproducible pg_get_functiondef hashes.
+  await client.query("set local search_path = pg_catalog");
+  const { rows: [owner] } = await client.query(`select exists (
+    select 1 from pg_roles r where r.rolname='anjolav_pdv_owner' and not r.rolcanlogin and not r.rolsuper
+      and not r.rolbypassrls and not r.rolcreatedb and not r.rolcreaterole and not r.rolreplication
+      and not exists (select 1 from pg_auth_members m where m.roleid=r.oid or m.member=r.oid)
+      and not exists (select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
+        where c.relowner=r.oid and c.relkind in ('r','p','v','m','f')
+          and n.nspname in ('public','private','auth','app_auth','storage'))) as safe`);
+  if (owner?.safe !== true) throw unavailable();
+  for (const [signature, digest] of DEFINERS[operation]) {
+    const { rows: [f] } = await client.query(`select p.prosecdef, pg_get_userbyid(p.proowner) as owner,
+      md5(pg_get_functiondef(p.oid)) as digest,
+      has_function_privilege('anjolav_api',p.oid,'EXECUTE') as api_execute,
+      exists (select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+        where a.grantee=0 and a.privilege_type='EXECUTE') as public_execute
+      from pg_proc p where p.oid=to_regprocedure($1)`, [signature]);
+    if (!f || f.prosecdef !== true || f.owner !== "anjolav_pdv_owner" || f.digest !== digest || f.public_execute !== false) throw unavailable();
+    // Only the entry point needs to be callable by the API; internal dependencies run as their owner.
+    if (signature === DEFINERS[operation][0][0] && f.api_execute !== true) throw unavailable();
+  }
+}
+
+function scope(input) {
+  if (!object(input) || typeof input.accessToken !== "string" || !input.accessToken) throw new ApiError(401, "invalid_session", "Sua sessão expirou. Entre novamente.");
+  const tenantId = id(input.tenantId);
+  if (!["industrial", "residencial"].includes(input.area)) throw failure();
+  return { tenantId, area: input.area };
+}
+
+export function createPdvService({ authService }) {
+  if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
+  async function scoped(input, { modules, tables, readOnly = false }, action) {
+    const { tenantId, area } = scope(input);
+    return authService.authenticate(input.accessToken, async ({ account, client }) => {
+      await client.query("set local search_path = pg_catalog");
+      await guardContext(client);
+      const { rows: [s] } = await client.query(`select current_user='anjolav_api' as api,
+        (current_database()='anjolav_dev_proprio' or current_database() ~ '^anjolav_acl_clone_[a-z0-9_]+$') as dev_database,
+        auth.uid()=$1::uuid as actor, private.current_tenant_id()=$2::uuid as tenant,
+        private.has_any_module_access($3::text[]) as module, private.can_access_area($4::text) as area,
+        coalesce((select bool_and(coalesce(row_security_active(to_regclass(t)),false)) from unnest($5::text[]) t),false) as rls`,
+      [account.id, tenantId, modules, area, tables]);
+      if (s?.api !== true || s?.dev_database !== true || s?.rls !== true) throw unavailable();
+      if (s.actor !== true || s.tenant !== true || s.module !== true || s.area !== true) throw forbidden();
+      return action({ client, account, tenantId, area });
+    }, { readOnly });
+  }
+  async function order(ctx, orderId) {
+    const { rows } = await ctx.client.query(`select o.id,o.status,o.condicao_pagamento from public.ordens_servico o
+      join public.clientes c on c.id=o.cliente_id and c.tenant_id=o.tenant_id
+      where o.id=$1::uuid and o.tenant_id=$2::uuid and o.tenant_id=private.current_tenant_id()
+      and (($3='industrial' and o.origem='industrial' and c.classificacao='industrial')
+        or ($3='residencial' and o.origem in ('residencial','loja') and c.classificacao in ('residencial','domestico')))
+      and private.can_access_area(c.classificacao)`, [orderId, ctx.tenantId, ctx.area]);
+    if (rows.length !== 1) throw missing();
+    return rows[0];
+  }
+  async function cash(ctx, cashId) {
+    const { rows } = await ctx.client.query(`select id,status from public.caixas where id=$1::uuid and tenant_id=$2::uuid
+      and tenant_id=private.current_tenant_id()`, [cashId, ctx.tenantId]);
+    if (rows.length !== 1 || rows[0].status !== "ABERTO") throw missing();
+  }
+  const orderTables = ["public.ordens_servico", "public.clientes"];
+  async function search(input) {
+    keys(input, ["accessToken", "tenantId", "area", "term", "status", "dateFrom", "dateTo", "cursor"]);
+    const term = text(input.term, 120, true) ?? "";
+    const status = text(input.status, 40, true);
+    const from = date(input.dateFrom, true), to = date(input.dateTo, true);
+    if (from && to && from > to) throw failure();
+    if (term.length < 2 && !status && !from && !to) throw failure();
+    let cursorTime = null, cursorId = null;
+    if (input.cursor != null) {
+      keys(input.cursor, ["createdAt", "id"]);
+      cursorTime = text(input.cursor.createdAt, 40); cursorId = id(input.cursor.id);
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(cursorTime) || !Number.isFinite(Date.parse(cursorTime))) throw failure();
+    }
+    return scoped(input, { modules: ["caixa", "ordens"], tables: orderTables, readOnly: true }, async ({ client, tenantId, area }) => {
+      const { rows } = await client.query(`select o.id,o.numero,to_char(o.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at,o.status,o.status_logistica,o.entrega_modalidade,
+        o.data_retirada,o.data_previsao_entrega,o.data_entrega,o.valor_total::text,o.valor_pago::text,
+        o.status_pagamento,o.condicao_pagamento,o.origem,
+        jsonb_build_object('id',c.id,'razao_social',c.razao_social,'nome_fantasia',c.nome_fantasia,'telefone',c.telefone) as cliente
+        from public.ordens_servico o join public.clientes c on c.id=o.cliente_id and c.tenant_id=o.tenant_id
+        where o.tenant_id=$1::uuid and o.tenant_id=private.current_tenant_id()
+          and (($2='industrial' and o.origem='industrial' and c.classificacao='industrial')
+            or ($2='residencial' and o.origem in ('residencial','loja') and c.classificacao in ('residencial','domestico')))
+          and private.can_access_area(c.classificacao)
+          and ($3='' or strpos(lower(o.numero),lower($3))>0 or strpos(lower(c.razao_social),lower($3))>0
+            or strpos(lower(coalesce(c.nome_fantasia,'')),lower($3))>0)
+          and ($4::text is null or o.status=$4) and ($5::date is null or o.data_retirada >= $5::date)
+          and ($6::date is null or o.data_retirada <= $6::date)
+          and ($7::timestamptz is null or (o.created_at,o.id)<($7::timestamptz,$8::uuid))
+        order by o.created_at desc,o.id desc limit 31`, [tenantId, area, term, status, from, to, cursorTime, cursorId]);
+      const items = rows.slice(0, 30), last = items.at(-1);
+      return { items, next: rows.length > 30 ? { createdAt: last.created_at, id: last.id } : null };
+    });
+  }
+  async function items(input) {
+    keys(input, ["accessToken", "tenantId", "area", "orderId", "afterId"]);
+    const orderId = id(input.orderId), afterId = optionalId(input.afterId);
+    return scoped(input, { modules: ["caixa", "ordens"], tables: [...orderTables, "public.itens_ordem_servico", "public.produtos"], readOnly: true }, async (ctx) => {
+      await order(ctx, orderId);
+      const { rows } = await ctx.client.query(`select i.id,i.produto_id,i.quantidade::text,i.quantidade_aprovada::text,
+        i.quantidade_retida::text,i.quantidade_retrabalho::text,i.quantidade_entregue::text,i.preco_unitario::text,
+        i.subtotal::text,i.cor_item,i.marca_item,i.avarias,i.observacoes,i.posicao_prateleira,
+        case when p.id is null then null else jsonb_build_object('nome',p.nome,'codigo',p.codigo,'unidade',p.unidade) end as produto
+        from public.itens_ordem_servico i
+        join public.ordens_servico o on o.id=i.ordem_servico_id and o.tenant_id=i.tenant_id
+        join public.clientes c on c.id=o.cliente_id and c.tenant_id=o.tenant_id
+        left join public.produtos p on p.id=i.produto_id and p.tenant_id=i.tenant_id
+        where i.tenant_id=$1::uuid and i.tenant_id=private.current_tenant_id() and i.ordem_servico_id=$2::uuid
+          and (($4='industrial' and o.origem='industrial' and c.classificacao='industrial')
+            or ($4='residencial' and o.origem in ('residencial','loja') and c.classificacao in ('residencial','domestico')))
+          and private.can_access_area(c.classificacao)
+          and ($3::uuid is null or i.id>$3::uuid) order by i.id limit 101`, [ctx.tenantId, orderId, afterId, ctx.area]);
+      const list = rows.slice(0, 100);
+      return { items: list, next: rows.length > 100 ? list.at(-1).id : null };
+    });
+  }
+  async function create(input) {
+    const sale = saleInput(input);
+    // The origin function does not lock/validate tenant ownership of these
+    // references itself. Keep them closed until composite FKs are reconciled.
+    if (sale.driverId || sale.vehicleId) throw new ApiError(503, "pdv_reference_unavailable", "Motorista e veículo ainda indisponíveis no PDV migrado.");
+    const tables = [...orderTables, "public.produtos", ...(sale.cashRegisterId ? ["public.caixas"] : [])];
+    return scoped(input, { modules: ["caixa"], tables }, async (ctx) => {
+      await guardDefiners(ctx.client, "create");
+      const { rows } = await ctx.client.query(`select id from public.clientes where id=$1::uuid and tenant_id=$2::uuid
+        and tenant_id=private.current_tenant_id() and ativo and private.can_access_area(classificacao)
+        and (($3='industrial' and classificacao='industrial') or ($3='residencial' and classificacao in ('residencial','domestico')))`,
+      [sale.clientId, ctx.tenantId, ctx.area]);
+      if (rows.length !== 1) throw missing();
+      if (sale.cashRegisterId) await cash(ctx, sale.cashRegisterId);
+      const { rows: [result] } = await ctx.client.query(`select public.criar_pedido_atendimento_v2(
+        $1::uuid,$2::uuid,$3::date,$4::boolean,$5::numeric,$6::numeric,$7::uuid,$8::uuid,
+        $9::jsonb,$10::jsonb,$11::uuid,$12::text,$13::date,$14::text,$15::text,$16::text,$17::jsonb,$18::numeric,$19::boolean) as result`,
+      [sale.clientId, sale.cashRegisterId, sale.deliveryDate, sale.urgent, sale.urgency, sale.discount, sale.driverId,
+        sale.vehicleId, JSON.stringify(sale.items), sale.paid === null ? null : JSON.stringify(sale.paid), ctx.account.id,
+        sale.key, sale.intakeDate, sale.notes, sale.receiptMode, sale.deliveryMode, JSON.stringify(sale.snapshot), sale.fee, sale.override]);
+      if (!result?.result?.order?.id) throw unavailable();
+      // The legacy fingerprint omits intake/address/notes. Do not claim a
+      // repeated key represents the same complete request until fixed in DB.
+      if (result.result.idempotent === true) throw new ApiError(409, "pdv_replay_review", "Chave já utilizada; consulte o ROL antes de repetir.");
+      await order(ctx, id(result.result.order.id));
+      return result.result;
+    });
+  }
+  async function receive(input) {
+    keys(input, ["accessToken", "tenantId", "area", "orderId", "cashRegisterId", "moment", "payment", "idempotencyKey"]);
+    const orderId = id(input.orderId), cashId = id(input.cashRegisterId);
+    if (!["ENTRADA", "RETIRADA"].includes(input.moment) || (typeof input.idempotencyKey !== "string" || !KEY.test(input.idempotencyKey))) throw failure();
+    const paid = paymentList(input.payment, true), batch = Array.isArray(paid);
+    return scoped(input, { modules: ["caixa"], tables: [...orderTables, "public.caixas"] }, async (ctx) => {
+      await guardDefiners(ctx.client, batch ? "batch" : "payment");
+      const target = await order(ctx, orderId); await cash(ctx, cashId);
+      if (target.condicao_pagamento === "faturado" || ["cancelada", "cancelado", "entregue"].includes(target.status)) throw forbidden();
+      const { rows: [result] } = batch
+        ? await ctx.client.query(`select public.registrar_pagamentos_pdv_lote($1::uuid,$2::uuid,$3::text,$4::jsonb,$5::text,$6::uuid) as result`,
+          [orderId, cashId, input.moment, JSON.stringify(paid), input.idempotencyKey, ctx.account.id])
+        : await ctx.client.query(`select public.registrar_pagamento_pdv($1::uuid,$2::uuid,$3::text,$4::numeric,$5::numeric,
+            $6::integer,$7::text,$8::text,$9::text,$10::text,$11::text,$12::uuid) as result`,
+          [orderId, cashId, paid.metodo, paid.valor, paid.valor_recebido, paid.parcelas, paid.bandeira, paid.nsu,
+            paid.codigo_autorizacao, input.moment, input.idempotencyKey, ctx.account.id]);
+      if (!result?.result || typeof result.result !== "object") throw unavailable();
+      await order(ctx, orderId);
+      return result.result;
+    });
+  }
+  async function close(input) {
+    keys(input, ["accessToken", "tenantId", "area", "orderId"]);
+    const orderId = id(input.orderId);
+    return scoped(input, { modules: ["caixa"], tables: orderTables }, async (ctx) => {
+      await guardDefiners(ctx.client, "close"); await order(ctx, orderId);
+      const { rows: [result] } = await ctx.client.query("select public.dar_baixa_rol_pdv($1::uuid) as result", [orderId]);
+      if (!result?.result?.id) throw unavailable();
+      await order(ctx, orderId);
+      return result.result;
+    });
+  }
+  async function position(input) {
+    keys(input, ["accessToken", "tenantId", "area", "orderId", "itemId", "position"]);
+    const orderId = id(input.orderId), itemId = id(input.itemId), pos = text(input.position, 100, true);
+    return scoped(input, { modules: ["caixa", "ordens"], tables: [...orderTables, "public.itens_ordem_servico"] }, async (ctx) => {
+      await order(ctx, orderId);
+      const { rows: [check] } = await ctx.client.query(`select coalesce((select not prosecdef and
+        has_function_privilege('anjolav_api',oid,'EXECUTE') from pg_proc
+        where oid=to_regprocedure('public.registrar_posicao_item_rol(uuid,text)')),false) as invoker,
+        exists(select 1 from public.itens_ordem_servico where id=$1::uuid and ordem_servico_id=$2::uuid
+          and tenant_id=$3::uuid and tenant_id=private.current_tenant_id()) as item`, [itemId, orderId, ctx.tenantId]);
+      if (check?.invoker !== true) throw unavailable();
+      if (check.item !== true) throw missing();
+      const { rows: [result] } = await ctx.client.query("select public.registrar_posicao_item_rol($1::uuid,$2::text) as result", [itemId, pos]);
+      if (result?.result?.orderId !== orderId) throw unavailable();
+      await order(ctx, orderId);
+      return result.result;
+    });
+  }
+  return Object.freeze({ search, items, create, receive, close, position });
+}

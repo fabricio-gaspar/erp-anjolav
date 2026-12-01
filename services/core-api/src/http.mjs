@@ -127,7 +127,26 @@ function routeKey(request, url) {
   return `${request.method || "GET"} ${url.pathname}`;
 }
 
-export function createApiServer({ auth, customers, catalog = null, files = null, config, pool, logger = console }) {
+// Files are confined to direct local HTTP. A proxy can erase forwarding headers,
+// so deployment must additionally avoid routing these endpoints through one.
+function localFileRequest(request, config) {
+  if (config.appEnvironment === "production" || config.trustProxy || request.socket.encrypted) return false;
+  const remote = (request.socket.remoteAddress || "").replace(/^::ffff:/, "");
+  if (!["127.0.0.1", "::1"].includes(remote)) return false;
+  if (Object.keys(request.headers).some((key) => key === "forwarded" || key === "via" || key === "x-real-ip" || key.startsWith("x-forwarded-") || key.startsWith("cf-") || key.startsWith("x-envoy-"))) return false;
+  try {
+    const allowed = ["localhost", "127.0.0.1", "[::1]"];
+    const host = new URL(`http://${request.headers.host || ""}`);
+    if (host.username || host.password || host.pathname !== "/" || host.search || host.hash || !allowed.includes(host.hostname)) return false;
+    if (request.headers.origin) {
+      const origin = new URL(String(request.headers.origin));
+      if (origin.protocol !== "http:" || !allowed.includes(origin.hostname)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+export function createApiServer({ auth, customers, pdv = null, catalog = null, files = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   let activeFileReads = 0;
@@ -190,6 +209,20 @@ export function createApiServer({ auth, customers, catalog = null, files = null,
           term: payload.term,
         });
         json(response, 200, { data: result });
+      } else if (["POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
+        "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!pdv) throw new ApiError(503, "pdv_unavailable", "PDV indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const handlers = {
+          "POST /v1/pdv/orders/search": pdv.search,
+          "POST /v1/pdv/orders/items": pdv.items,
+          "POST /v1/pdv/orders/create": pdv.create,
+          "POST /v1/pdv/orders/receive": pdv.receive,
+          "POST /v1/pdv/orders/close": pdv.close,
+          "POST /v1/pdv/orders/position": pdv.position,
+        };
+        json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
       } else if (["POST /v1/catalog/products/search", "POST /v1/catalog/services/search", "POST /v1/catalog/products/get"].includes(key)) {
         const accessToken = bearer(request);
         if (!catalog) throw new ApiError(503, "catalog_unavailable", "Catálogo indisponível.");
@@ -205,7 +238,22 @@ export function createApiServer({ auth, customers, catalog = null, files = null,
         const input = { ...payload, accessToken };
         const result = detail ? await catalog.getProduct(input) : services ? await catalog.listServices(input) : await catalog.listProducts(input);
         json(response, 200, { data: result });
+      } else if (key === "POST /v1/order-attachments/list") {
+        if (!localFileRequest(request, config)) throw new ApiError(404, "not_found", "Rota não encontrada.");
+        const accessToken = bearer(request);
+        if (!files) throw new ApiError(503, "files_unavailable", "Leitura de arquivos indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.keys(payload).length !== 1 || typeof payload.orderId !== "string") throw new ApiError(400, "invalid_request", "Referência de pedido inválida.");
+        if (activeFileReads >= 4) throw new ApiError(429, "too_many_file_reads", "Tente novamente mais tarde.");
+        activeFileReads++;
+        try {
+          json(response, 200, { data: await files.listOrderAttachments({ accessToken, orderId: payload.orderId }) });
+        } catch (error) {
+          if (error?.code === "storage_access_denied" && error?.status === 403) throw new ApiError(403, "storage_access_denied", "Acesso ao arquivo negado.");
+          throw error;
+        } finally { activeFileReads--; }
       } else if (key === "POST /v1/files/read") {
+        if (!localFileRequest(request, config)) throw new ApiError(404, "not_found", "Rota não encontrada.");
         const accessToken = bearer(request);
         if (!files) throw new ApiError(503, "files_unavailable", "Leitura de arquivos indisponível.");
         const payload = await body(request, config.requestBodyLimitBytes);
@@ -273,7 +321,7 @@ export function createApiServer({ auth, customers, catalog = null, files = null,
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", route === "POST /v1/files/read"
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/"))
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

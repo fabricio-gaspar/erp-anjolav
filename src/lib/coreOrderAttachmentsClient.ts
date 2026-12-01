@@ -1,0 +1,65 @@
+import type { createCoreAuthClient } from "./coreAuthClient";
+import { isOrderAttachmentPath, ORDER_ATTACHMENT_CATEGORIES } from "./orderAttachmentRules";
+import type { OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MAX_BYTES = 8 * 1024 * 1024;
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+export class CoreAttachmentError extends Error {
+  constructor(message: string, readonly status: number | null = null) { super(message); this.name = "CoreAttachmentError"; }
+}
+
+export function createCoreOrderAttachmentsClient({ baseUrl, authClient, fetch: fetchImpl = globalThis.fetch }: {
+  baseUrl: string; authClient: Pick<ReturnType<typeof createCoreAuthClient>, "getAccessToken">; fetch?: typeof globalThis.fetch;
+}) {
+  const origin = new URL(baseUrl);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"];
+  if (origin.protocol !== "http:" || !loopback.includes(origin.hostname) ||
+      window.location.protocol !== "http:" || window.location.hostname !== origin.hostname ||
+      origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
+    throw new Error("Anexos disponíveis somente por HTTP local direto.");
+  }
+  async function request(endpoint: string, data: object, signal?: AbortSignal) {
+    const token = authClient.getAccessToken();
+    if (!token) throw new CoreAttachmentError("Entre novamente para continuar.", 401);
+    let response: Response;
+    try {
+      response = await fetchImpl(`${origin.origin}${endpoint}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer", signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(data) });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new CoreAttachmentError("Não foi possível conectar ao serviço de anexos.");
+    }
+    if (!response.ok) throw new CoreAttachmentError("Não foi possível acessar os anexos.", response.status);
+    return response;
+  }
+  return {
+    async list(orderId: string, tenantId: string, signal?: AbortSignal): Promise<OrderAttachmentListItem[]> {
+      if (!UUID.test(orderId) || !UUID.test(tenantId)) throw new CoreAttachmentError("Referência de pedido inválida.", 400);
+      const response = await request("/v1/order-attachments/list", { orderId }, signal);
+      const payload: unknown = await response.json().catch(() => null);
+      if (!object(payload) || !object(payload.data) || !Array.isArray(payload.data.items) || payload.data.items.length > 100) throw new CoreAttachmentError("Resposta de anexos inválida.");
+      return payload.data.items.map((entry: unknown): OrderAttachmentListItem => {
+        if (!object(entry) || typeof entry.id !== "string" || !UUID.test(entry.id) || entry.ordem_servico_id !== orderId ||
+            typeof entry.object_path !== "string" || !isOrderAttachmentPath(entry.object_path) || !entry.object_path.startsWith(`${tenantId}/${orderId}/`) ||
+            typeof entry.categoria !== "string" || !ORDER_ATTACHMENT_CATEGORIES.some(category => category === entry.categoria) ||
+            typeof entry.nome_arquivo !== "string" || entry.nome_arquivo.length < 1 || entry.nome_arquivo.length > 180 ||
+            !(entry.descricao === null || typeof entry.descricao === "string") ||
+            typeof entry.content_type !== "string" || !["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(entry.content_type) ||
+            !Number.isInteger(entry.size_bytes) || Number(entry.size_bytes) < 1 || Number(entry.size_bytes) > MAX_BYTES ||
+            typeof entry.created_at !== "string" || !Number.isFinite(Date.parse(entry.created_at))) throw new CoreAttachmentError("Resposta de anexos inválida.");
+        return entry as unknown as OrderAttachmentListItem;
+      });
+    },
+    async read(path: string, tenantId: string, signal?: AbortSignal): Promise<Blob> {
+      if (!UUID.test(tenantId) || !isOrderAttachmentPath(path) || !path.startsWith(`${tenantId}/`)) throw new CoreAttachmentError("Referência de anexo inválida.", 400);
+      const response = await request("/v1/files/read", { bucket: "order-attachments", path }, signal);
+      const contentLength = Number(response.headers.get("content-length"));
+      if (!Number.isSafeInteger(contentLength) || contentLength < 1 || contentLength > MAX_BYTES || response.headers.get("content-type")?.split(";")[0] !== "application/octet-stream") throw new CoreAttachmentError("Resposta de anexo inválida.");
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength !== contentLength) throw new CoreAttachmentError("Resposta de anexo inválida.");
+      return new Blob([bytes], { type: "application/octet-stream" });
+    },
+  };
+}

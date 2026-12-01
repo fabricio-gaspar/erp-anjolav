@@ -1,0 +1,191 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createCoreAuthClient, type AuthContext as CoreContext, type AuthenticationResult } from "@/lib/coreAuthClient";
+import { createCoreCustomerClient, type CustomerSearchInput, type CustomerSearchResult } from "@/lib/coreCustomerClient";
+import { createCoreOrderAttachmentsClient } from "@/lib/coreOrderAttachmentsClient";
+import type { OrderAttachmentListItem } from "@/components/ordens/OrderAttachmentList";
+import { coreFilesEnabled } from "./coreDevMode";
+
+type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
+type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string };
+type CoreAuth = {
+  state: State;
+  busy: boolean;
+  notice: string | null;
+  login: (login: string, password: string) => Promise<void>;
+  activate: (token: string, password: string) => Promise<void>;
+  requestPasswordReset: (login: string) => Promise<void>;
+  resetPassword: (token: string, password: string) => Promise<void>;
+  enroll: () => Promise<void>;
+  verify: (code: string) => Promise<void>;
+  cancelChallenge: () => void;
+  refresh: () => Promise<void>;
+  logout: () => Promise<void>;
+  search: (input: CustomerSearchInput, signal?: AbortSignal) => Promise<CustomerSearchResult>;
+  listOrderAttachments: (orderId: string, tenantId: string, signal?: AbortSignal) => Promise<OrderAttachmentListItem[]>;
+  readOrderAttachment: (path: string, tenantId: string, signal?: AbortSignal) => Promise<Blob>;
+};
+
+const AuthContext = createContext<CoreAuth | null>(null);
+const signedOut: State = { phase: "signed_out", context: null, challenge: null };
+
+// Decode only the expiration returned by our own auth endpoint. The server
+// still verifies the JWT on every online request.
+function sessionExpiry(accessToken: string, expiresIn: number): number {
+  try {
+    const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(payload));
+    if (!Number.isSafeInteger(claims.exp)) throw new Error("invalid exp");
+    const expiresAt = Math.min(claims.exp * 1000, Date.now() + expiresIn * 1000);
+    if (expiresAt <= Date.now()) throw new Error("expired");
+    return expiresAt;
+  } catch {
+    throw new Error("Sessão recebida inválida ou expirada.");
+  }
+}
+
+export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
+  const [clients] = useState(() => {
+    const auth = createCoreAuthClient({ baseUrl: origin });
+    return { auth, customers: createCoreCustomerClient({ baseUrl: origin, authClient: auth }),
+      files: coreFilesEnabled()
+        ? createCoreOrderAttachmentsClient({ baseUrl: origin, authClient: auth }) : null };
+  });
+  const [state, setState] = useState<State>(signedOut);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const challengeRef = useRef<Challenge | null>(null);
+
+  function reset() {
+    challengeRef.current = null;
+    setState(signedOut);
+  }
+  function accept(result: AuthenticationResult) {
+    if (result.state === "authenticated") {
+      challengeRef.current = null;
+      setState({ phase: "authenticated", context: result.context, challenge: null,
+        expiresAt: sessionExpiry(result.accessToken, result.accessTokenExpiresIn), cacheScope: crypto.randomUUID() });
+      return;
+    }
+    const challenge: Challenge = {
+      token: result.challengeToken,
+      factorId: result.state === "mfa_required" ? result.factorId : undefined,
+      needsEnrollment: result.state === "mfa_enrollment_required",
+    };
+    challengeRef.current = challenge;
+    setState({ phase: "challenge", context: null, challenge });
+  }
+  async function exclusive<T>(action: () => Promise<T>): Promise<T> {
+    if (busyRef.current) throw new Error("Aguarde a operação em andamento.");
+    busyRef.current = true;
+    setBusy(true);
+    try { return await action(); }
+    finally { busyRef.current = false; setBusy(false); }
+  }
+  useEffect(() => {
+    if (state.phase !== "authenticated" || !state.expiresAt) return;
+    const expiresAt = state.expiresAt;
+    const expire = () => {
+      challengeRef.current = null;
+      setState(signedOut);
+      setNotice("A sessão da API expirou. Entre novamente para pesquisar.");
+    };
+    const expireIfNeeded = () => { if (Date.now() >= expiresAt) expire(); };
+    const timeout = window.setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    window.addEventListener("focus", expireIfNeeded);
+    document.addEventListener("visibilitychange", expireIfNeeded);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener("focus", expireIfNeeded);
+      document.removeEventListener("visibilitychange", expireIfNeeded);
+    };
+  }, [state.phase, state.expiresAt]);
+
+  async function searchCustomers(input: CustomerSearchInput, signal?: AbortSignal) {
+    if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Entre novamente para continuar.");
+    const requestToken = clients.auth.getAccessToken();
+    try {
+      return await clients.customers.search(input, signal);
+    } catch (error) {
+      if (!signal?.aborted && requestToken && requestToken === clients.auth.getAccessToken() &&
+          typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+      throw error;
+    }
+  }
+  async function withFiles<T>(signal: AbortSignal | undefined, operation: (files: NonNullable<typeof clients.files>) => Promise<T>): Promise<T> {
+    if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt || !clients.files) throw new Error("Anexos indisponíveis ou sessão expirada.");
+    const token = clients.auth.getAccessToken();
+    try { return await operation(clients.files); }
+    catch (error) {
+      if (!signal?.aborted && token && token === clients.auth.getAccessToken() &&
+          typeof error === "object" && error !== null && "status" in error && error.status === 401) reset();
+      throw error;
+    }
+  }
+  const value: CoreAuth = {
+    state,
+    busy,
+    notice,
+    login: (login, password) => exclusive(async () => {
+      setNotice(null);
+      reset();
+      accept(await clients.auth.login(login, password));
+    }),
+    activate: (token, password) => exclusive(async () => {
+      reset();
+      accept(await clients.auth.activate(token, password));
+    }),
+    requestPasswordReset: (login) => exclusive(async () => {
+      await clients.auth.requestPasswordReset(login);
+    }),
+    resetPassword: (token, password) => exclusive(async () => {
+      reset();
+      accept(await clients.auth.resetPassword(token, password));
+    }),
+    enroll: () => exclusive(async () => {
+      const current = challengeRef.current;
+      if (!current?.needsEnrollment) throw new Error("Nenhum cadastro de autenticador pendente.");
+      const enrollment = await clients.auth.enrollMfa(current.token);
+      const challenge = { ...current, factorId: enrollment.factorId, needsEnrollment: false, secret: enrollment.secret, uri: enrollment.uri };
+      challengeRef.current = challenge;
+      setState({ phase: "challenge", context: null, challenge });
+    }),
+    cancelChallenge: () => { if (!busyRef.current) reset(); },
+    verify: (code) => exclusive(async () => {
+      const current = challengeRef.current;
+      if (!current?.factorId) throw new Error("Nenhum desafio de autenticação pendente.");
+      accept(await clients.auth.verifyMfa(current.token, current.factorId, code));
+    }),
+    refresh: () => exclusive(async () => {
+      setNotice(null);
+      reset();
+      try {
+        const session = await clients.auth.refresh();
+        const context = await clients.auth.context();
+        setState({ phase: "authenticated", context, challenge: null,
+          expiresAt: sessionExpiry(session.accessToken, session.accessTokenExpiresIn), cacheScope: crypto.randomUUID() });
+      } catch (error) {
+        reset();
+        throw error;
+      }
+    }),
+    logout: () => exclusive(async () => {
+      setNotice(null);
+      try { await clients.auth.logout(); }
+      catch (error) {
+        setNotice("Não foi possível confirmar o encerramento no servidor; a sessão local foi removida.");
+        throw error;
+      } finally { reset(); }
+    }),
+    search: (input, signal) => searchCustomers(input, signal),
+    listOrderAttachments: (orderId, tenantId, signal) => withFiles(signal, files => files.list(orderId, tenantId, signal)),
+    readOrderAttachment: (path, tenantId, signal) => withFiles(signal, files => files.read(path, tenantId, signal)),
+  };
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useCoreAuth() {
+  const value = useContext(AuthContext);
+  if (!value) throw new Error("CoreAuthProvider ausente.");
+  return value;
+}

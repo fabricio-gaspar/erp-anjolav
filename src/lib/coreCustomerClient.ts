@@ -45,44 +45,47 @@ export function createCoreCustomerClient({ baseUrl, authClient, fetch: fetchImpl
   if (typeof authClient?.getAccessToken !== "function") throw new Error("Cliente de autenticação inválido.");
   const origin = url.origin;
 
-  return {
-    async search(input: CustomerSearchInput): Promise<CustomerSearchResult> {
-      if (!isObject(input) || typeof input.tenantId !== "string" || !UUID.test(input.tenantId) ||
-          (input.area !== "residencial" && input.area !== "industrial") || typeof input.term !== "string" ||
-          input.term.length > 2048 || input.term.includes("\0") ||
-          Object.prototype.hasOwnProperty.call(input, "limit") || Object.prototype.hasOwnProperty.call(input, "cursor")) {
-        throw new CoreCustomerError("invalid_request", "Parâmetros de pesquisa inválidos.", 400);
-      }
-      const accessToken = authClient.getAccessToken();
-      if (!accessToken) throw new CoreCustomerError("authentication_required", "Entre novamente para continuar.", 401);
+  async function search(input: CustomerSearchInput, signal?: AbortSignal): Promise<CustomerSearchResult> {
+    if (!isObject(input) || typeof input.tenantId !== "string" || !UUID.test(input.tenantId) ||
+        (input.area !== "residencial" && input.area !== "industrial") || typeof input.term !== "string" ||
+        input.term.length > 2048 || input.term.includes("\0") ||
+        Object.prototype.hasOwnProperty.call(input, "limit") || Object.prototype.hasOwnProperty.call(input, "cursor")) {
+      throw new CoreCustomerError("invalid_request", "Parâmetros de pesquisa inválidos.", 400);
+    }
+    const accessToken = authClient.getAccessToken();
+    if (!accessToken) throw new CoreCustomerError("authentication_required", "Entre novamente para continuar.", 401);
 
-      let response: Response;
-      try {
-        response = await fetchImpl(`${origin}/v1/customers/search`, {
-          method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
-          body: JSON.stringify({ tenantId: input.tenantId, area: input.area, term: input.term }),
-        });
-      } catch {
-        throw new CoreCustomerError("network_error", "Não foi possível conectar ao serviço de clientes.");
-      }
-      let payload: unknown;
-      try { payload = await response.json(); } catch { if (response.ok) throw invalidResponse(); }
-      if (!response.ok) {
-        const error = isObject(payload) && isObject(payload.error) ? payload.error : null;
-        const code = error && typeof error.code === "string" && /^[a-z0-9_]{1,80}$/.test(error.code) ? error.code : "http_error";
-        const message = error && typeof error.message === "string" && error.message.length <= 500 ? error.message : "Não foi possível concluir a pesquisa.";
-        throw new CoreCustomerError(code, message, response.status);
-      }
-      if (!isObject(payload) || !isObject(payload.data) || !Array.isArray(payload.data.items) || payload.data.items.length > 20) throw invalidResponse();
-      const items = payload.data.items.map((item: unknown): CustomerSearchItem => {
-        if (!isObject(item) || typeof item.id !== "string" || !UUID.test(item.id) || typeof item.razao_social !== "string" ||
-            !isNullableString(item.nome_fantasia) || !isNullableString(item.cpf_cnpj) ||
-            !isNullableString(item.telefone) || !isNullableString(item.email)) throw invalidResponse();
-        return { id: item.id, razao_social: item.razao_social, nome_fantasia: item.nome_fantasia,
-          cpf_cnpj: item.cpf_cnpj, telefone: item.telefone, email: item.email };
+    let response: Response;
+    try {
+      response = await fetchImpl(`${origin}/v1/customers/search`, {
+        method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ tenantId: input.tenantId, area: input.area, term: input.term }),
+        signal,
       });
-      return { items };
-    },
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new CoreCustomerError("network_error", "Não foi possível conectar ao serviço de clientes.");
+    }
+    let payload: unknown;
+    try { payload = await response.json(); } catch { if (response.ok) throw invalidResponse(); }
+    if (!response.ok) {
+      const error = isObject(payload) && isObject(payload.error) ? payload.error : null;
+      const code = error && typeof error.code === "string" && /^[a-z0-9_]{1,80}$/.test(error.code) ? error.code : "http_error";
+      const message = error && typeof error.message === "string" && error.message.length <= 500 ? error.message : "Não foi possível concluir a pesquisa.";
+      throw new CoreCustomerError(code, message, response.status);
+    }
+    if (!isObject(payload) || !isObject(payload.data) || !Array.isArray(payload.data.items) || payload.data.items.length > 20) throw invalidResponse();
+    const items = payload.data.items.map((item: unknown): CustomerSearchItem => {
+      if (!isObject(item) || typeof item.id !== "string" || !UUID.test(item.id) || typeof item.razao_social !== "string" ||
+          !isNullableString(item.nome_fantasia) || !isNullableString(item.cpf_cnpj) ||
+          !isNullableString(item.telefone) || !isNullableString(item.email)) throw invalidResponse();
+      return { id: item.id, razao_social: item.razao_social, nome_fantasia: item.nome_fantasia,
+        cpf_cnpj: item.cpf_cnpj, telefone: item.telefone, email: item.email };
+    });
+    return { items };
+  }
+  return {
+    search,
   };
 }

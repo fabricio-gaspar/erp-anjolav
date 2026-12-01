@@ -140,7 +140,7 @@ export function CadastroCompletoClientePdvModal({
 
               {lookup.isError ? (
                 <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm" role="alert">
-                  <p className="font-medium text-foreground">Não foi possível carregar os clientes.</p>
+                  <p className="font-medium text-foreground">{lookup.authRequired ? "Entre na API própria com o mesmo funcionário e empresa para buscar clientes." : lookup.offlineAuthorizationRequired ? "Faça uma busca online nesta operação antes de usar o catálogo offline." : "Não foi possível carregar os clientes."}</p>
                   <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void lookup.refetch()}>Tentar novamente</Button>
                 </div>
               ) : lookup.isLoading ? (
