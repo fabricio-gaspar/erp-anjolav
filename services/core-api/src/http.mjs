@@ -146,7 +146,7 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, customers, pdv = null, catalog = null, files = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, pdv = null, production = null, catalog = null, files = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
@@ -241,6 +241,14 @@ export function createApiServer({ auth, customers, pdv = null, catalog = null, f
           "POST /v1/pdv/orders/close": pdv.close,
           "POST /v1/pdv/orders/position": pdv.position,
         };
+        json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
+      } else if (["POST /v1/production/orders", "POST /v1/production/items", "POST /v1/production/batches", "POST /v1/production/stages", "POST /v1/production/advance", "POST /v1/production/position"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!production) throw new ApiError(503, "production_unavailable", "Produção indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const handlers = { "POST /v1/production/orders": production.orders, "POST /v1/production/items": production.items, "POST /v1/production/batches": production.batches,
+          "POST /v1/production/stages": production.stages, "POST /v1/production/advance": production.advance,
+          "POST /v1/production/position": production.position };
         json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
       } else if (["POST /v1/catalog/products/search", "POST /v1/catalog/services/search", "POST /v1/catalog/products/get"].includes(key)) {
         const accessToken = bearer(request);
@@ -340,7 +348,7 @@ export function createApiServer({ auth, customers, pdv = null, catalog = null, f
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/production/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }

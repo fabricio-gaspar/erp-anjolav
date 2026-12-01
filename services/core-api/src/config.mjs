@@ -70,6 +70,9 @@ export function loadConfig(environment = process.env) {
   const adminActivationEnabled = boolean(environment.ANJOLAV_ADMIN_ACTIVATION_ENABLED, false, "ANJOLAV_ADMIN_ACTIVATION_ENABLED");
   if (adminActivationEnabled && appEnvironment === "production") fail("Ativação administrativa ainda não está habilitada em produção.");
 
+  const productionFlowEnabled = boolean(environment.ANJOLAV_PRODUCTION_FLOW_ENABLED, false, "ANJOLAV_PRODUCTION_FLOW_ENABLED");
+  if (productionFlowEnabled && appEnvironment !== "development") fail("A API de produção da lavanderia é exclusiva de development.");
+
   const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
   if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
 
@@ -131,6 +134,7 @@ export function loadConfig(environment = process.env) {
     adminActivationPage,
     catalogReadEnabled,
     pdvEnabled,
+    productionFlowEnabled,
     authTokenDelivery: deliveryMode,
     authTokenPepper: requiredSecret(environment, "AUTH_TOKEN_PEPPER"),
     cookieSecure,

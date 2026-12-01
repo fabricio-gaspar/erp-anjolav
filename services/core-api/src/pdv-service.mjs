@@ -113,7 +113,7 @@ const CONTEXT = Object.freeze([
   ["auth.jwt()", "20054548ba2003f61a6bcb472175700b", false],
   ["private.current_authenticator_assurance_level()", "ac079341245725b781cce356ddff0fe9", false],
 ]);
-async function guardContext(client) {
+export async function guardContext(client) {
   const { rows: [s] } = await client.query(`select exists (
       select 1 from pg_roles r where r.rolname='anjolav_context_owner' and not r.rolcanlogin
         and not r.rolsuper and not r.rolbypassrls and not r.rolcreaterole and not r.rolcreatedb and not r.rolreplication
