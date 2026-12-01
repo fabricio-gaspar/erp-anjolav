@@ -7,6 +7,8 @@ type Scope = { tenantId: string; area: CustomerSearchArea };
 export type PdvOrder = { id: string; numero: string; created_at: string; status: string; valor_total: string; valor_pago: string; status_pagamento: string; cliente: { razao_social: string; nome_fantasia: string | null } };
 export type PdvItem = { id: string; quantidade: string; posicao_prateleira: string | null; produto: { nome: string; codigo: string | null } | null };
 export type CatalogItem = { id: string; nome: string; codigo: string | null; unidade: string | null };
+export type StoragePosition = { id: string; tipo: "cabideiro" | "balcao" | "prateleira"; codigo: string; nome_exibicao: string; ordem: number; ativo: boolean };
+export type PositionValues = Omit<StoragePosition, "id">;
 export type OpenCashRegister = { id: string; identificador_caixa: string; data_abertura: string };
 export type PdvReceiptRequest = { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment | PdvManualPayment[]; idempotencyKey: string };
 type Cursor = { createdAt: string; id: string };
@@ -77,6 +79,30 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
       const data = await post("/v1/pdv/orders/items", { ...scope, orderId, ...(afterId ? { afterId } : {}) });
       if (!Array.isArray(data.items) || data.items.length > 100 || !data.items.every((x: unknown) => object(x) && uuid(x.id) && typeof x.quantidade === "string" && (x.produto === null || (object(x.produto) && typeof x.produto.nome === "string"))) || !(data.next === null || uuid(data.next))) throw invalid();
       return { items: data.items as PdvItem[], next: data.next as string | null };
+    },
+    async storagePositions(scope: Scope, action: "list" | "manage-list", page = 1) {
+      const data = await post("/v1/pdv/storage-positions", { ...scope, action, page });
+      if (!Array.isArray(data.items) || data.items.length > 200 || typeof data.hasMore !== "boolean" || !data.items.every((v: unknown) =>
+        object(v) && uuid(v.id) && ["cabideiro","balcao","prateleira"].includes(String(v.tipo)) && typeof v.codigo === "string" &&
+        typeof v.nome_exibicao === "string" && Number.isSafeInteger(v.ordem) && typeof v.ativo === "boolean")) throw invalid();
+      return { items: data.items as StoragePosition[], hasMore: data.hasMore };
+    },
+    async storageOccupancy(scope: Scope, positionIds: string[]) {
+      const data = await post("/v1/pdv/storage-occupancy", { ...scope, positionIds });
+      if (!Array.isArray(data.items) || data.items.length > positionIds.length || !data.items.every((v: unknown) => object(v) && uuid(v.id) && positionIds.includes(v.id) && typeof v.total === "string" && /^\d+$/.test(v.total))) throw invalid();
+      return data.items as { id:string; total:string }[];
+    },
+    async changeStoragePosition(scope: Scope, change: { action: "create"; values: PositionValues } | { action: "update"; id: string; values: PositionValues; expected: PositionValues } | { action: "delete"; id: string; expected: PositionValues } | { action: "seed" }) {
+      const result = await post("/v1/pdv/storage-positions", { ...scope, ...change }, true);
+      if (change.action === "seed" ? !Number.isSafeInteger(result.count) || Number(result.count) < 0 : !object(result.item) || !uuid(result.item.id))
+        throw new CorePdvError("Resposta inválida; confira o catálogo antes de repetir.", null, true);
+      return result;
+    },
+    async position(scope: Scope, orderId: string, itemId: string, position: string | null) {
+      const result = await post("/v1/pdv/orders/position", { ...scope, orderId, itemId, position }, true);
+      if (result.orderId !== orderId || typeof result.allItemsPositioned !== "boolean" || typeof result.readyForCustomer !== "boolean")
+        throw new CorePdvError("Resposta inválida; confira o ROL antes de repetir.", null, true);
+      return result;
     },
     async products(scope: Scope, term: string) {
       const data = await post("/v1/catalog/services/search", { ...scope, term, page: 1, pageSize: 25 });

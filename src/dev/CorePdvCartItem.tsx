@@ -32,7 +32,7 @@ export function CorePdvCartItem({ row, onChange, onRemove, disabled }: {
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <label>Cor<Input maxLength={100} value={row.color} onChange={event => onChange({ ...row, color: event.target.value })} /></label>
         <label>Marca<Input maxLength={100} value={row.brand} onChange={event => onChange({ ...row, brand: event.target.value })} /></label>
-        <label>Posição<Input maxLength={100} value={row.position} onChange={event => onChange({ ...row, position: event.target.value })} /></label>
+        <label>Posição<Input list="pdv-position-suggestions" maxLength={100} value={row.position} onChange={event => onChange({ ...row, position: event.target.value })} /></label>
         <label>Avarias<Input maxLength={1000} value={row.damage} onChange={event => onChange({ ...row, damage: event.target.value })} /></label>
         <label className="sm:col-span-2">Observações<Input maxLength={1000} value={row.notes} onChange={event => onChange({ ...row, notes: event.target.value })} /></label>
       </div>

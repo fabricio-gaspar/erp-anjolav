@@ -269,7 +269,7 @@ async function createDomestic(client, tenantId, sale) {
   }
 }
 
-export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false, domesticReceiptEnabled = false }) {
+export function createPdvService({ authService, offlineEnabled = false, financialReadsEnabled = false, domesticReceiptEnabled = false, positionsEnabled = false }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
   async function scoped(input, { modules, tables, readOnly = false }, action) {
     const { tenantId, area } = scope(input);
@@ -531,11 +531,114 @@ export function createPdvService({ authService, offlineEnabled = false, financia
       return result.result;
     });
   }
+  // Catalog operations run as the restricted API role under the caller's RLS.
+  async function storagePositions(input) {
+    if (!positionsEnabled) throw unavailable();
+    keys(input, ["accessToken", "tenantId", "area", "action", "page", "id", "values", "expected"]);
+    const action = input.action;
+    if (!["list", "manage-list", "create", "update", "delete", "seed"].includes(action)) throw failure();
+    const permitted = action === "list" ? ["accessToken","tenantId","area","action","page"] :
+      action === "manage-list" ? ["accessToken","tenantId","area","action","page"] :
+      action === "create" ? ["accessToken","tenantId","area","action","values"] :
+      ["update","delete"].includes(action) ? ["accessToken","tenantId","area","action","id","expected", ...(action === "update" ? ["values"] : [])] : ["accessToken","tenantId","area","action"];
+    keys(input, permitted);
+    const page = input.page ?? 1;
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1000) throw failure();
+    const parse = value => {
+      keys(value, ["tipo","codigo","nome_exibicao","ordem","ativo"]);
+      if (Object.keys(value).length !== 5 || !["cabideiro","balcao","prateleira"].includes(value.tipo) ||
+          typeof value.ativo !== "boolean" || !Number.isSafeInteger(value.ordem) || value.ordem < 0 || value.ordem > 2147483647) throw failure();
+      return { tipo:value.tipo, codigo:text(value.codigo,80), nome_exibicao:text(value.nome_exibicao,100), ordem:value.ordem, ativo:value.ativo };
+    };
+    const values = ["create","update"].includes(action) ? parse(input.values) : null;
+    const expected = ["update","delete"].includes(action) ? parse(input.expected) : null;
+    const positionId = expected ? id(input.id) : null;
+    const list = ["list","manage-list"].includes(action);
+    return scoped(input, { modules: action === "list" ? ["caixa","ordens"] : ["configuracoes"], tables: ["public.pdv_posicoes_armazenamento"], readOnly:list }, async ({ client, tenantId, area }) => {
+      const output = "id,tipo,codigo,nome_exibicao,ordem,ativo";
+      const predicate = "tenant_id=$1::uuid and tenant_id=private.current_tenant_id() and area=$2::text and private.can_access_area($2::text)";
+      if (list) {
+        const { rows } = await client.query(`select ${output} from public.pdv_posicoes_armazenamento where ${predicate}
+          and ($3::boolean or ativo) order by ordem,tipo,codigo,id limit 201 offset $4::integer`, [tenantId,area,action === "manage-list",(page-1)*200]);
+        return { items:rows.slice(0,200), hasMore:rows.length > 200 };
+      }
+      // Unknown triggers/rules must be reviewed before granting write access.
+      const { rows:[shape] } = await client.query(`select c.relkind='r' and current_setting('session_replication_role')='origin'
+        and not exists(select 1 from pg_trigger t where t.tgrelid=c.oid and not t.tgisinternal and t.tgenabled in ('O','A') and (t.tgtype::integer & $1::integer)<>0)
+        and not exists(select 1 from pg_rewrite r where r.ev_class=c.oid and r.ev_type=$2::"char" and r.ev_enabled in ('O','A')) as safe
+        from pg_class c where c.oid=to_regclass('public.pdv_posicoes_armazenamento')`, [action === 'delete' ? 8 : action === 'update' ? 16 : 4, action === 'delete' ? '4' : action === 'update' ? '2' : '3']);
+      if (shape?.safe !== true) throw unavailable();
+      const fields = ["tipo","codigo","nome_exibicao","ordem","ativo"];
+      try {
+        if (action === "seed") {
+          const { rows } = await client.query(`insert into public.pdv_posicoes_armazenamento (tenant_id,area,tipo,codigo,nome_exibicao,ordem)
+            select $1::uuid,$2::text,v.tipo,v.codigo,v.nome,v.ordem from (
+              select 'cabideiro'::text tipo,lpad(n::text,3,'0') codigo,'Cabideiro '||lpad(n::text,3,'0') nome,n ordem from generate_series(1,510) n
+              union all select 'balcao',lpad(n::text,2,'0'),'Balcão '||lpad(n::text,2,'0'),1000+n from generate_series(1,21) n
+              union all select 'prateleira',x.codigo,x.nome,2000+x.ordem from (values
+                (1,'Vidro B5','Prateleira Vidro B5'),(2,'Vidro B6','Prateleira Vidro B6'),(3,'Vidro B7','Prateleira Vidro B7'),(4,'Vidro B8','Prateleira Vidro B8'),(5,'Vidro B9','Prateleira Vidro B9'),(6,'Parede B6','Prateleira Parede B6'),(7,'Parede B7','Prateleira Parede B7'),(8,'Parede B8','Prateleira Parede B8'),(9,'C9','Prateleira C9'),(10,'C10','Prateleira C10'),(11,'C11','Prateleira C11'),(12,'C12','Prateleira C12'),(13,'D1','Prateleira D1'),(14,'D2','Prateleira D2'),(15,'D3','Prateleira D3'),(16,'D4','Prateleira D4'),(17,'A1','Prateleira A1'),(18,'A2','Prateleira A2'),(19,'A3','Prateleira A3'),(20,'A4','Prateleira A4'),(21,'Bx Arara','Bx Arara'),(22,'Cab lado','Cab lado'),(23,'Cima mesa','Cima mesa')) x(ordem,codigo,nome)
+            ) v where private.current_tenant_id()=$1::uuid and private.can_access_area($2::text) and private.has_any_module_access(array['configuracoes']::text[])
+            on conflict do nothing returning id`, [tenantId,area]);
+          return { count:rows.length };
+        }
+        const vals = values && fields.map(k => values[k]);
+        let result;
+        if (action === "create") {
+          result = await client.query(`insert into public.pdv_posicoes_armazenamento (tenant_id,area,${fields.join(',')})
+            select $1::uuid,$2::text,$3,$4,$5,$6,$7 where private.current_tenant_id()=$1::uuid and private.can_access_area($2::text)
+            and private.has_any_module_access(array['configuracoes']::text[]) returning ${output}`, [tenantId,area,...vals]);
+        } else {
+          const checks = fields.map((k,i) => `${k} is not distinct from $${i+4}`).join(' and ');
+          const params = [tenantId,area,positionId,...fields.map(k=>expected[k])];
+          result = action === "delete" ? await client.query(`delete from public.pdv_posicoes_armazenamento where ${predicate} and id=$3::uuid and ${checks} and private.has_any_module_access(array['configuracoes']::text[]) returning ${output}`,params) :
+            await client.query(`update public.pdv_posicoes_armazenamento set ${fields.map((k,i)=>`${k}=$${i+9}`).join(',')},updated_at=now() where ${predicate} and id=$3::uuid and ${checks} and private.has_any_module_access(array['configuracoes']::text[]) returning ${output}`,[...params,...vals]);
+          if (!result.rows.length) throw new ApiError(409,"position_changed","Posição alterada ou indisponível; atualize o catálogo.");
+        }
+        if (result.rows.length !== 1) throw unavailable();
+        return { item:result.rows[0] };
+      } catch (error) {
+        if (error?.code === "23505") throw new ApiError(409,"position_duplicate","Já existe uma posição com esse código ou nome neste setor.");
+        throw error;
+      }
+    });
+  }
+  async function storageOccupancy(input) {
+    if (!positionsEnabled) throw unavailable();
+    keys(input, ["accessToken","tenantId","area","positionIds"]);
+    if (!Array.isArray(input.positionIds) || input.positionIds.length < 1 || input.positionIds.length > 200) throw failure();
+    const positionIds = input.positionIds.map(id);
+    if (new Set(positionIds).size !== positionIds.length) throw failure();
+    return scoped(input, { modules:["caixa","ordens"], tables:["public.pdv_posicoes_armazenamento", ...orderTables, "public.itens_ordem_servico"], readOnly:true }, async ({client,tenantId,area}) => {
+      const normalize = value => `translate(lower(regexp_replace(btrim(coalesce(${value},'')), '[[:space:]]+', ' ', 'g')), 'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc')`;
+      const {rows} = await client.query(`with occupied as (
+        select ${normalize('i.posicao_prateleira')} as location,count(*)::text as total
+        from public.itens_ordem_servico i join public.ordens_servico o on o.id=i.ordem_servico_id and o.tenant_id=i.tenant_id
+        join public.clientes c on c.id=o.cliente_id and c.tenant_id=o.tenant_id
+        where i.tenant_id=$1::uuid and i.tenant_id=private.current_tenant_id() and nullif(btrim(i.posicao_prateleira),'') is not null
+        and o.status not in ('entregue','cancelada','cancelado')
+        and (($2='industrial' and o.origem='industrial' and c.classificacao='industrial') or
+          ($2='residencial' and o.origem in ('residencial','loja') and c.classificacao in ('residencial','domestico')))
+        and private.can_access_area(c.classificacao) group by 1)
+        select p.id,coalesce(occupied.total,'0') as total from public.pdv_posicoes_armazenamento p
+        left join occupied on occupied.location=${normalize('p.nome_exibicao')}
+        where p.tenant_id=$1::uuid and p.tenant_id=private.current_tenant_id() and p.area=$2::text
+          and p.ativo and p.id=any($3::uuid[]) and private.can_access_area($2::text)`, [tenantId,area,positionIds]);
+      return {items:rows};
+    });
+  }
   async function position(input) {
     keys(input, ["accessToken", "tenantId", "area", "orderId", "itemId", "position"]);
+    if (positionsEnabled && !Object.hasOwn(input, "position")) throw failure();
     const orderId = id(input.orderId), itemId = id(input.itemId), pos = text(input.position, 100, true);
     return scoped(input, { modules: ["caixa", "ordens"], tables: [...orderTables, "public.itens_ordem_servico"] }, async (ctx) => {
-      await order(ctx, orderId);
+      const initial = await order(ctx, orderId);
+      if (positionsEnabled) {
+      if (["cancelada", "cancelado", "entregue"].includes(initial.status)) throw new ApiError(409, "position_closed", "ROL encerrado; posição não alterada.");
+      const { rows: locked } = await ctx.client.query(`select id from public.ordens_servico where id=$1::uuid and tenant_id=$2::uuid and tenant_id=private.current_tenant_id() for update`, [orderId,ctx.tenantId]);
+      if (locked.length !== 1) throw missing();
+      const current = await order(ctx, orderId);
+      if (["cancelada", "cancelado", "entregue"].includes(current.status)) throw new ApiError(409, "position_closed", "ROL encerrado; posição não alterada.");
+      }
       const { rows: [check] } = await ctx.client.query(`select coalesce((select not prosecdef and
         has_function_privilege('anjolav_api',oid,'EXECUTE') from pg_proc
         where oid=to_regprocedure('public.registrar_posicao_item_rol(uuid,text)')),false) as invoker,
@@ -543,9 +646,17 @@ export function createPdvService({ authService, offlineEnabled = false, financia
           and tenant_id=$3::uuid and tenant_id=private.current_tenant_id()) as item`, [itemId, orderId, ctx.tenantId]);
       if (check?.invoker !== true) throw unavailable();
       if (check.item !== true) throw missing();
+      if (positionsEnabled) {
+      const { rows: lockedItem } = await ctx.client.query(`select id from public.itens_ordem_servico where id=$1::uuid and ordem_servico_id=$2::uuid and tenant_id=$3::uuid and tenant_id=private.current_tenant_id() for update`, [itemId,orderId,ctx.tenantId]);
+      if (lockedItem.length !== 1) throw missing();
+      }
       const { rows: [result] } = await ctx.client.query("select public.registrar_posicao_item_rol($1::uuid,$2::text) as result", [itemId, pos]);
       if (result?.result?.orderId !== orderId) throw unavailable();
       await order(ctx, orderId);
+      if (positionsEnabled) {
+      const { rows: [updated] } = await ctx.client.query(`select posicao_prateleira from public.itens_ordem_servico where id=$1::uuid and ordem_servico_id=$2::uuid and tenant_id=$3::uuid and tenant_id=private.current_tenant_id()`, [itemId,orderId,ctx.tenantId]);
+      if (!updated || updated.posicao_prateleira !== pos) throw unavailable();
+      }
       return result.result;
     });
   }
@@ -617,5 +728,5 @@ export function createPdvService({ authService, offlineEnabled = false, financia
     const { expectedActorId, ...sale } = input;
     return create(sale, true, id(expectedActorId));
   }
-  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, receiveDomestic, close, position, listPayments, customerCreditSummary });
+  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, receiveDomestic, close, position, storagePositions, storageOccupancy, listPayments, customerCreditSummary });
 }

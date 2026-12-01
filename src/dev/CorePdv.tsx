@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PdvCustomerSearchField } from "@/components/caixa/PdvCustomerSearchField";
 import { PdvCustomerResultRows } from "@/components/caixa/PdvCustomerResultRows";
-import { CorePdvError, pdvBrowserOnline, type PdvOrder, type PdvItem, type CatalogItem, type OpenCashRegister } from "@/lib/corePdvClient";
+import { CorePdvError, pdvBrowserOnline, type PdvOrder, type PdvItem, type CatalogItem, type OpenCashRegister, type StoragePosition } from "@/lib/corePdvClient";
 import type { CustomerSearchArea, CustomerSearchItem } from "@/lib/coreCustomerClient";
 import { CorePdvPaymentFields, newPaymentDraft, parsePaymentDrafts, type PaymentDraft } from "./CorePdvPaymentFields";
 import { CorePdvCartItem, newCartRow, type PdvCartRow } from "./CorePdvCartItem";
@@ -14,7 +14,8 @@ import type { PdvSaleRequest } from "@/lib/pdvSale";
 import { loadReceipt, saveReceipt, type PendingReceipt } from "@/lib/corePdvPendingReceipt";
 import { getCanonicalPdvPath, getPdvFrontPath } from "@/lib/authorization";
 import { useCoreAuth } from "./CoreAuthProvider";
-import { coreCustomerDirectoryEnabled, coreFilesEnabled, corePdvFinancialReadsEnabled, coreProductionEnabled, coreStockEnabled } from "./coreDevMode";
+import { coreCustomerDirectoryEnabled, coreFilesEnabled, corePdvFinancialReadsEnabled, corePdvPositionsEnabled, coreProductionEnabled, coreStockEnabled } from "./coreDevMode";
+import { CorePdvStorageSettings } from "./CorePdvStorageSettings";
 import { CorePdvAttachmentPanel } from "./CorePdvAttachmentPanel";
 import { CorePdvCreditRead, CorePdvPaymentsRead } from "./CorePdvFinancialReads";
 import "@/styles/pdv-layout.css";
@@ -65,6 +66,14 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
   const [selected, setSelected] = useState<PdvOrder | null>(null);
   const [items, setItems] = useState<PdvItem[]>([]);
   const [nextItem, setNextItem] = useState<string | null>(null);
+  const [positions, setPositions] = useState<StoragePosition[]>([]);
+  const [positionRefresh, setPositionRefresh] = useState(0);
+  const [positionPage, setPositionPage] = useState(1);
+  const [positionMore, setPositionMore] = useState(false);
+  const [positionError, setPositionError] = useState("");
+  const [occupancy, setOccupancy] = useState<Record<string, string>>({});
+  const [occupancyError, setOccupancyError] = useState("");
+  const [editingPosition, setEditingPosition] = useState<{ itemId: string; value: string } | null>(null);
   const [payments, setPayments] = useState<PaymentDraft[]>(() => [newPaymentDraft()]);
   const [moment, setMoment] = useState<"ENTRADA" | "RETIRADA">("RETIRADA");
   const queueEnabled = import.meta.env.VITE_DEV_PDV_OFFLINE === "core";
@@ -127,6 +136,28 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
     // A sessão é recriada quando cacheScope muda; auth.pdv muda em cada render.
   }, [tenantId, area, auth.state.cacheScope, cashRefresh]);
 
+  useEffect(() => {
+    if (!corePdvPositionsEnabled()) return;
+    let active = true;
+    setPositions([]); setPositionPage(1); setPositionMore(false); setPositionError("");
+    void auth.pdv(client => client.storagePositions({ tenantId, area }, "list")).then(result => {
+      if (active) { setPositions(result.items); setPositionMore(result.hasMore); }
+    }).catch(caught => { if (active) setPositionError(caught instanceof Error ? caught.message : "Catálogo indisponível."); });
+    return () => { active = false; };
+  }, [tenantId, area, auth.state.cacheScope, positionRefresh]);
+
+  useEffect(() => {
+    let active = true;
+    if (!corePdvPositionsEnabled()) return;
+    const selectedPosition = positions.find(position => position.nome_exibicao.trim().toLocaleLowerCase("pt-BR") === editingPosition?.value.trim().toLocaleLowerCase("pt-BR"));
+    setOccupancy({}); setOccupancyError("");
+    if (selectedPosition) void auth.pdv(client => client.storageOccupancy({tenantId,area}, [selectedPosition.id])).then(result => {
+      if (active && result.length === 1) setOccupancy({[selectedPosition.id]: result[0].total});
+      else if (active) setOccupancyError("Ocupação indisponível.");
+    }).catch(() => { if (active) setOccupancyError("Ocupação indisponível."); });
+    return () => { active = false; };
+  }, [tenantId, area, auth.state.cacheScope, positions, editingPosition?.value, editingPosition?.itemId]);
+
   async function run(action: () => Promise<void>, mutation = false) {
     if (lock.current || (mutation && uncertain)) return;
     if (mutation && !pdvBrowserOnline()) {
@@ -155,7 +186,7 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
   async function loadItems(order: PdvOrder, afterId?: string) {
     const result = await auth.pdv(client => client.items(scope, order.id, afterId));
     if (!afterId && order.id !== selected?.id) setPayments([newPaymentDraft()]);
-    setSelected(order); setItems(previous => afterId ? [...previous, ...result.items] : result.items); setNextItem(result.next);
+    setEditingPosition(null); setSelected(order); setItems(previous => afterId ? [...previous, ...result.items] : result.items); setNextItem(result.next);
   }
   function buildSale(prefix: "sale" | "offline"): PdvSaleRequest {
     if (!customer || !cart.length || !deliveryDate || cart.some(row => !Number.isFinite(row.quantity) || row.quantity <= 0 || row.quantity > 999)) throw new CorePdvError("Selecione cliente, itens e previsão de entrega válidos.", 400, false);
@@ -268,10 +299,17 @@ function PdvContent({ tenantId, area }: { tenantId: string; area: CustomerSearch
     {error && <p role="alert" className="rounded border border-destructive p-3 text-destructive">{error}</p>}
     {notice && <p role="status" className="rounded border p-3">{notice}</p>}
     {uncertain && <div role="alert" className="space-y-2 rounded border border-amber-600 p-3"><p>O resultado de uma escrita é incerto ou já foi registrado. Novas escritas estão bloqueadas. Consulte o ROL e o caixa por fonte confiável antes de continuar; não repita o lançamento automaticamente.</p>{pendingReceipt && <div><p>O reenvio usa os mesmos dados e a mesma chave; se o servidor ainda não tiver recebido, poderá concluir o pagamento.</p><Button type="button" variant="outline" disabled={busy || !browserOnline} onClick={() => void retryReceipt()}>Reenviar o mesmo pagamento</Button></div>}<label className="block"><input type="checkbox" checked={reconciled} onChange={event => setReconciled(event.target.checked)} /> Conferi o resultado do atendimento e do caixa.</label><Button variant="outline" disabled={!reconciled || busy || !browserOnline} onClick={() => { if (!pdvBrowserOnline()) { setBrowserOnline(false); return; } if (saveReceipt(null) && setPending(false)) { setPendingReceipt(null); setUncertain(false); setReconciled(false); } }}>Liberar após conferência</Button></div>}
+    {corePdvPositionsEnabled() && <CorePdvStorageSettings tenantId={tenantId} area={area} onChanged={() => setPositionRefresh(value => value + 1)} />}
+    <datalist id="pdv-position-suggestions">{positions.map(position => <option key={position.id} value={position.nome_exibicao} />)}</datalist>
+    {positionError && <p role="status" className="text-sm">Sugestões de posição indisponíveis: {positionError}</p>}
+    {positionMore && <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
+      const result = await auth.pdv(client => client.storagePositions(scope, "list", positionPage + 1));
+      setPositions(previous => [...previous, ...result.items]); setPositionPage(previous => previous + 1); setPositionMore(result.hasMore);
+    })}>Carregar mais sugestões de posição</Button>}
     <section className="space-y-3 rounded-lg border p-4"><h2 className="text-lg font-bold">Consultar ROL</h2><form className="flex gap-2" onSubmit={event => { event.preventDefault(); void run(() => searchOrders()); }}><Input aria-label="Número do ROL ou cliente" value={term} onChange={event => setTerm(event.target.value)} placeholder="Número do ROL ou nome do cliente" maxLength={120} /><Button disabled={busy}>Buscar</Button></form>
       <div className="space-y-2">{orders.map(order => <button type="button" className="block w-full rounded border p-3 text-left hover:bg-muted" key={order.id} disabled={busy} onClick={() => void run(() => loadItems(order))}><strong>{order.numero}</strong> · {order.cliente.nome_fantasia || order.cliente.razao_social} · {order.status} · total {order.valor_total} · pago {order.valor_pago}</button>)}</div>
       {next && <Button variant="outline" disabled={busy} onClick={() => void run(() => searchOrders(next))}>Mais ROLs</Button>}
-      {selected && <div className="space-y-3 rounded border p-3"><h3 className="font-bold">ROL {selected.numero} — {selected.status} / {selected.status_pagamento}</h3><ul className="list-inside list-disc">{items.map(item => <li key={item.id}>{item.produto?.nome || "Produto indisponível"} · quantidade {item.quantidade} {item.posicao_prateleira ? `· posição ${item.posicao_prateleira}` : ""}</li>)}</ul>{nextItem && <Button variant="outline" disabled={busy} onClick={() => void run(() => loadItems(selected, nextItem))}>Mais itens</Button>}
+      {selected && <div className="space-y-3 rounded border p-3"><h3 className="font-bold">ROL {selected.numero} — {selected.status} / {selected.status_pagamento}</h3><ul className="space-y-2">{items.map(item => <li key={item.id} className="rounded border p-2"><div>{item.produto?.nome || "Produto indisponível"} · quantidade {item.quantidade} · posição {item.posicao_prateleira || "não informada"}</div>{editingPosition?.itemId === item.id ? <div className="flex flex-wrap gap-2"><Input aria-label={`Posição de ${item.produto?.nome || "item"}`} list="pdv-position-suggestions" maxLength={100} value={editingPosition.value} onChange={event => setEditingPosition({ itemId:item.id, value:event.target.value })} /><span role="status" className="w-full text-xs text-muted-foreground">{occupancyError || (() => { const p = positions.find(position => position.nome_exibicao.trim().toLocaleLowerCase("pt-BR") === editingPosition.value.trim().toLocaleLowerCase("pt-BR")); return p && occupancy[p.id] !== undefined ? `${occupancy[p.id]} item(ns) visível(is) em ROL ativo nesta posição` : ""; })()}</span><Button type="button" disabled={busy || uncertain || !browserOnline} onClick={() => void run(async () => { await auth.pdv(client => client.position(scope, selected.id, item.id, editingPosition.value.trim() || null)); setEditingPosition(null); await loadItems(selected); setNotice("Posição registrada. Confira o ROL atualizado."); }, true)}>Salvar posição</Button><Button type="button" variant="outline" disabled={busy} onClick={() => setEditingPosition(null)}>Cancelar</Button></div> : <Button type="button" size="sm" variant="outline" disabled={busy || uncertain || !browserOnline || ["entregue","cancelada","cancelado"].includes(selected.status)} onClick={() => setEditingPosition({ itemId:item.id, value:item.posicao_prateleira || "" })}>Editar posição</Button>}</li>)}</ul>{nextItem && <Button variant="outline" disabled={busy} onClick={() => void run(() => loadItems(selected, nextItem))}>Mais itens</Button>}
         {coreFilesEnabled() && <CorePdvAttachmentPanel key={`${tenantId}:${selected.id}:${auth.state.cacheScope}`} tenantId={tenantId} orderId={selected.id} />}
         {corePdvFinancialReadsEnabled() && <CorePdvPaymentsRead key={`${tenantId}:${area}:${selected.id}:${auth.state.cacheScope}`} tenantId={tenantId} area={area} orderId={selected.id} />}
         <form onSubmit={event => void pay(event)} className="grid gap-2 sm:grid-cols-2"><h4 className="font-bold sm:col-span-2">Registrar pagamento manual</h4><div className="space-y-1"><label htmlFor="pdv-cash-register">Caixa aberto</label><select id="pdv-cash-register" className={field} value={cashId} disabled={busy || cashLoading || !!cashError || !cashRegisters.length} onChange={event => setCashId(event.target.value)} required><option value="">{cashLoading ? "Carregando caixas…" : "Selecione um caixa"}</option>{cashRegisters.map(register => <option key={register.id} value={register.id}>{register.identificador_caixa} — aberto em {new Date(register.data_abertura).toLocaleString("pt-BR")}</option>)}</select><Button type="button" size="sm" variant="outline" disabled={busy || cashLoading} onClick={() => { setCashId(""); setCashRegisters([]); setCashLoading(true); setCashRefresh(value => value + 1); }}>Atualizar caixas</Button><p aria-live="polite" className="text-sm text-muted-foreground">{cashError ? `Não foi possível consultar os caixas: ${cashError}` : !cashLoading && !cashRegisters.length ? "Nenhum caixa aberto acessível nesta empresa e operação." : "Caixas compartilhados pela empresa; selecione o caixa do atendimento."}</p></div><label>Momento<select className={field} value={moment} onChange={event => setMoment(event.target.value as typeof moment)}><option value="ENTRADA">Entrada</option><option value="RETIRADA">Retirada</option></select></label><CorePdvPaymentFields rows={payments} onChange={setPayments} disabled={busy || uncertain || !browserOnline} /><Button disabled={busy || uncertain || !browserOnline || cashLoading || !!cashError || !cashId}>Registrar pagamento</Button></form>

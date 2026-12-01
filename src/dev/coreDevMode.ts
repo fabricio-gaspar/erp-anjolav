@@ -44,6 +44,7 @@ export const coreAdminActivationEnabled = () => import.meta.env.DEV && coreDevEn
   import.meta.env.VITE_DEV_ADMIN_ACTIVATION === "core" && localFilesOriginAllowed();
 
 export const corePdvEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_PDV === "core";
+export const corePdvPositionsEnabled = () => corePdvEnabled() && import.meta.env.VITE_DEV_PDV_POSITIONS === "core";
 export const corePdvFinancialReadsEnabled = () => corePdvEnabled() && import.meta.env.VITE_DEV_PDV_FINANCIAL_READS === "core";
 export const coreCustomerDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_CUSTOMERS === "core";
 export const coreSupplierDirectoryEnabled = () => coreDevEnabled() && import.meta.env.VITE_DEV_SUPPLIERS === "core";
