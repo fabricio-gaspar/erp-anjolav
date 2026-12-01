@@ -3,11 +3,19 @@
 services:
   core-api:
     environment:
+      ANJOLAV_PRIVATE_FILES_ENABLED: ${ANJOLAV_PRIVATE_FILES_ENABLED:-false}
       ANJOLAV_PRIVATE_FILES_DIR: /var/lib/anjolav/private-files
+      ANJOLAV_PRIVATE_FILES_MANIFEST: /var/lib/anjolav/private-catalog/manifest.json
     volumes:
       - type: bind
         source: ${ANJOLAV_DEV_PRIVATE_FILES_DIR:?informe_o_diretorio_privado_dev}
         target: /var/lib/anjolav/private-files
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ANJOLAV_DEV_PRIVATE_FILES_MANIFEST:?informe_o_manifesto_privado_dev}
+        target: /var/lib/anjolav/private-catalog/manifest.json
         read_only: true
         bind:
           create_host_path: false

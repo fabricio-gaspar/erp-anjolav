@@ -1,0 +1,10 @@
+[Unit]
+Description=Backup diario local do clone DEV de integracao
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+Unit=anjolav-integracao-backup.service
+
+[Install]
+WantedBy=timers.target

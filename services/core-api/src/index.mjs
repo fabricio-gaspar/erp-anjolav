@@ -3,7 +3,8 @@ import { createAuthService } from "./auth-service.mjs";
 import { loadConfig } from "./config.mjs";
 import { createCustomerService } from "./customer-service.mjs";
 import { createFileService } from "./file-service.mjs";
-import { createObjectStore } from "./object-store.mjs";
+import { createReadOnlyObjectStore } from "./object-store.mjs";
+import { loadPrivateFileCatalog } from "./private-file-catalog.mjs";
 import { createPool } from "./database.mjs";
 import { createApiServer } from "./http.mjs";
 
@@ -12,8 +13,9 @@ const pool = createPool(config);
 const auth = createAuthService({ pool, config });
 const customers = createCustomerService({ authService: auth });
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
-const files = config.privateFilesDirectory
-  ? createFileService({ authService: auth, objectStore: await createObjectStore({
+const files = config.privateFilesEnabled
+  ? createFileService({ authService: auth, catalog: await loadPrivateFileCatalog({ manifestPath: config.privateFilesManifest }),
+    objectStore: await createReadOnlyObjectStore({
       directory: config.privateFilesDirectory, maxObjectBytes: 8 * 1024 * 1024,
     }) })
   : null;

@@ -7,6 +7,12 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const orderPath = new RegExp(`^${UUID}/${UUID}/(?:recebimento|avaria|qualidade|documento|outro)/${UUID}\\.(?:jpg|jpeg|png|webp|pdf)$`);
 const deliveryPath = new RegExp(`^${UUID}/${UUID}/${UUID}/(?:photo|signature)/${UUID}\\.(?:jpg|jpeg|png|webp)$`);
 
+export function isPrivateStorageReference(bucket, path) {
+  if (typeof bucket !== "string" || typeof path !== "string") return false;
+  const pattern = bucket === "order-attachments" ? orderPath : bucket === "delivery-evidence" ? deliveryPath : null;
+  return Boolean(pattern && pattern.test(path));
+}
+
 const readQueries = Object.freeze({
   "order-attachments": `select coalesce(
     auth.uid() = $2::uuid
@@ -41,9 +47,7 @@ export function createStorageAuthorization({ authService } = {}) {
 
   return Object.freeze({
     async authorize({ accessToken, operation, bucket, path } = {}) {
-      if (operation !== "read" || typeof bucket !== "string" || typeof path !== "string") throw denied();
-      const pattern = bucket === "order-attachments" ? orderPath : bucket === "delivery-evidence" ? deliveryPath : null;
-      if (!pattern || !pattern.test(path)) throw denied();
+      if (operation !== "read" || !isPrivateStorageReference(bucket, path)) throw denied();
       return authService.authenticate(accessToken, async ({ account, client }) => {
         if (!account?.id || typeof client?.query !== "function") throw denied();
         const result = await client.query(readQueries[bucket], [path, account.id]);

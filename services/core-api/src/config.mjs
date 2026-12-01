@@ -66,10 +66,15 @@ export function loadConfig(environment = process.env) {
   }
 
   // Optional and explicitly restricted to non-production environments.
+  const privateFilesEnabled = boolean(environment.ANJOLAV_PRIVATE_FILES_ENABLED, false, "ANJOLAV_PRIVATE_FILES_ENABLED");
   const privateFilesDirectory = environment.ANJOLAV_PRIVATE_FILES_DIR?.trim() || null;
-  if (privateFilesDirectory && (appEnvironment === "production" ||
-      !path.isAbsolute(privateFilesDirectory) || privateFilesDirectory.includes("\0"))) {
-    fail("ANJOLAV_PRIVATE_FILES_DIR exige caminho absoluto em ambiente não produtivo.");
+  const privateFilesManifest = environment.ANJOLAV_PRIVATE_FILES_MANIFEST?.trim() || null;
+  if ((privateFilesEnabled && (!privateFilesDirectory || !privateFilesManifest || appEnvironment === "production")) ||
+      (privateFilesDirectory && (appEnvironment === "production" ||
+      !path.isAbsolute(privateFilesDirectory) || privateFilesDirectory.includes("\0"))) ||
+      (privateFilesManifest && (appEnvironment === "production" ||
+      !path.isAbsolute(privateFilesManifest) || privateFilesManifest.includes("\0")))) {
+    fail("Arquivos privados exigem caminhos absolutos e ambiente não produtivo.");
   }
 
   const databaseUrl = requiredSecret(environment, "DATABASE_URL", 24);
@@ -106,6 +111,8 @@ export function loadConfig(environment = process.env) {
     jwtAccessSecret: requiredSecret(environment, "JWT_ACCESS_SECRET"),
     mfaEncryptionKey,
     privateFilesDirectory,
+    privateFilesManifest,
+    privateFilesEnabled,
     port: integer(environment.PORT, 8080, { min: 1, max: 65_535, name: "PORT" }),
     refreshTokenPepper: requiredSecret(environment, "REFRESH_TOKEN_PEPPER"),
     requestBodyLimitBytes: integer(environment.REQUEST_BODY_LIMIT_BYTES, 65_536, { min: 1_024, max: 1_048_576, name: "REQUEST_BODY_LIMIT_BYTES" }),

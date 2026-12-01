@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Cópia local da base de integração DEV e dos anexos exportados em 2026-11-30.
+# Não é backup da origem Supabase em tempo real nem cópia fora da VPS.
+set -Eeuo pipefail
+umask 077
+root=/srv/anjolav/backups/dev-integracao
+install -d -m 700 "$root"
+exec 9>/run/lock/anjolav-dev-integracao-backup.lock
+flock -n 9 || { echo 'Backup em andamento.' >&2; exit 1; }
+stage=$(mktemp -d "$root/.preparando.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+docker exec anjolav-dev-db sh -c 'exec pg_dump -U "$POSTGRES_USER" -d anjolav_dev_integracao_20261130 --format=custom --compress=6' > "$stage/dev-integracao.dump"
+docker exec -i anjolav-dev-db pg_restore --list < "$stage/dev-integracao.dump" >/dev/null
+tar -C /srv/anjolav/migration -czf "$stage/anexos-exportados.tar.gz" storage-private-20261130 storage-public-20261130
+tar -tzf "$stage/anexos-exportados.tar.gz" >/dev/null
+printf '%s\n' 'Copia local de anjolav_dev_integracao_20261130 e anexos exportados em 2026-11-30; nao e backup atualizado do Supabase.' > "$stage/LEIA-ME.txt"
+(cd "$stage" && sha256sum dev-integracao.dump anexos-exportados.tar.gz LEIA-ME.txt > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+target="$root/$stamp"
+test ! -e "$target"
+mv -- "$stage" "$target"
+trap - EXIT
+printf 'Backup local criado: %s\n' "$target"

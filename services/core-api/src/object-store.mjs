@@ -47,7 +47,7 @@ async function existingFile(file) {
  * read returns a Buffer; write replaces atomically; delete returns a boolean.
  * Missing reads throw ENOENT. The maximum applies to both reads and writes.
  */
-export async function createObjectStore({ directory, maxObjectBytes = DEFAULT_MAX_BYTES } = {}) {
+export async function createObjectStore({ directory, maxObjectBytes = DEFAULT_MAX_BYTES, requireStablePrivateFile = false } = {}) {
   if (typeof directory !== "string" || !path.isAbsolute(directory) || directory.includes("\0")) {
     throw invalid("An absolute directory is required");
   }
@@ -82,10 +82,29 @@ export async function createObjectStore({ directory, maxObjectBytes = DEFAULT_MA
       try {
         const stat = await handle.stat();
         checkFile(stat, { opened: true });
+        if (requireStablePrivateFile && (stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) {
+          throw invalid("Object must be private and owned by the service account");
+        }
         if (stat.size > maxObjectBytes) throw invalid("Object exceeds maximum size");
-        const data = await handle.readFile();
-        if (data.length > maxObjectBytes) throw invalid("Object exceeds maximum size");
-        return data;
+        // Bound allocation even if another writer grows the file after stat.
+        const data = Buffer.alloc(stat.size + 1);
+        let offset = 0;
+        while (offset < data.length) {
+          const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+        }
+        if (offset !== stat.size) throw invalid("Object size changed during read");
+        if (requireStablePrivateFile) {
+          const after = await handle.stat();
+          checkFile(after, { opened: true });
+          if (after.nlink !== 1 || after.uid !== process.getuid() || (after.mode & 0o077) !== 0 ||
+              after.dev !== stat.dev || after.ino !== stat.ino || after.size !== stat.size ||
+              after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) {
+            throw invalid("Object changed during read");
+          }
+        }
+        return data.subarray(0, offset);
       } finally {
         await handle.close();
       }
@@ -130,4 +149,11 @@ export async function createObjectStore({ directory, maxObjectBytes = DEFAULT_MA
       }
     },
   });
+}
+
+// The API receives no write/delete capability. The backing directory and its
+// parents must still be controlled and the API mount should be read-only.
+export async function createReadOnlyObjectStore(options = {}) {
+  const store = await createObjectStore({ ...options, requireStablePrivateFile: true });
+  return Object.freeze({ read: (id) => store.read(id) });
 }
