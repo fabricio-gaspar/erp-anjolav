@@ -1,9 +1,12 @@
 import crypto from "node:crypto";
 import { promisify } from "node:util";
+import bcrypt from "bcryptjs";
+import { isSupportedLegacyBcrypt } from "./legacy-bcrypt-policy.mjs";
 
 const scrypt = promisify(crypto.scrypt);
 const SCRYPT_PARAMETERS = Object.freeze({ N: 16_384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+let bcryptOperations = 0;
 
 function base64UrlJson(value) {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -44,6 +47,20 @@ export async function hashPassword(password) {
 }
 
 export async function verifyPassword(password, encoded) {
+  if (isSupportedLegacyBcrypt(encoded)) {
+    // An input of 72 bytes can be the accepted prefix of a longer original.
+    if (typeof password !== "string" || password.includes("\0") || Buffer.byteLength(password, "utf8") >= 72) return false;
+    // bcryptjs runs on the event loop; bound expensive work per process.
+    if (bcryptOperations >= 2) {
+      const error = new Error("Autenticação temporariamente ocupada.");
+      error.code = "legacy_auth_busy";
+      throw error;
+    }
+    bcryptOperations++;
+    try { return await bcrypt.compare(password, encoded); }
+    catch { return false; }
+    finally { bcryptOperations--; }
+  }
   const [algorithm, n, r, p, salt, digest, ...rest] = String(encoded || "").split("$");
   if (algorithm !== "scrypt" || rest.length !== 0 || !salt || !digest) return false;
   const N = Number.parseInt(n, 10);

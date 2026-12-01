@@ -12,6 +12,7 @@ import {
 } from "./crypto.mjs";
 import { rejectAfterCommit, withTransaction } from "./database.mjs";
 import { randomUUID } from "node:crypto";
+import { isSupportedLegacyBcrypt } from "./legacy-bcrypt-policy.mjs";
 
 const ACCESS_AUDIENCE = "anjolav-api";
 const ACCESS_TTL_SECONDS = 15 * 60;
@@ -236,6 +237,10 @@ export function createAuthService({ pool, config, logger = console, clock = () =
         await recordEvent(client, { accountId: account?.id || null, event: "login_failure", success: false, request });
         return rejectAfterCommit(new ApiError(401, "invalid_credentials", GENERIC_LOGIN_ERROR));
       }
+      // Compute before the lock; commit only if the credential and epoch
+      // still match the values used during verification.
+      const upgradedHash = !account.must_activate && isSupportedLegacyBcrypt(account.password_hash)
+        ? await hashPassword(password) : null;
       // Password verification is deliberately outside the account lock. Recheck
       // the exact credentials and security epoch before issuing anything.
       const verifiedAccount = account;
@@ -248,6 +253,10 @@ export function createAuthService({ pool, config, logger = console, clock = () =
       if (account.must_activate) {
         await recordEvent(client, { accountId: account.id, event: "login_failure", success: false, request, metadata: { reason: "activation_required" } });
         return rejectAfterCommit(new ApiError(403, "activation_required", "Esta conta precisa ser ativada antes do primeiro acesso."));
+      }
+
+      if (upgradedHash) {
+        await client.query("update app_auth.accounts set password_hash=$2 where id=$1", [account.id, upgradedHash]);
       }
 
       const result = await finishAuthentication(client, account, request);
