@@ -14,9 +14,14 @@ export class CorePdvError extends Error {
 }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+// A indicação do navegador não comprova que a API está acessível. A ausência
+// de rede, porém, impede começar uma escrita que não pode ser reconciliada.
+export const pdvBrowserOnline = () => typeof navigator !== "undefined" && navigator.onLine === true;
+const uncertainWriteStatus = (status: number) => [408, 409, 425, 429].includes(status) || status >= 500;
 
 export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeof createCoreAuthClient>, "getAccessToken">) {
   async function post(path: string, input: object, mutation = false): Promise<Record<string, unknown>> {
+    if (mutation && !pdvBrowserOnline()) throw new CorePdvError("Sem conexão: operações do PDV não são registradas nem enfileiradas offline.", null, false);
     const token = auth.getAccessToken();
     if (!token) throw new CorePdvError("Entre novamente para continuar.", 401, false);
     let response: Response;
@@ -25,10 +30,10 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(input) });
     } catch { throw new CorePdvError("Falha de conexão com a API.", null, mutation); }
     let payload: unknown;
-    try { payload = await response.json(); } catch { throw new CorePdvError("Resposta inválida da API.", response.status, mutation && (response.ok || response.status === 409 || response.status >= 500)); }
+    try { payload = await response.json(); } catch { throw new CorePdvError("Resposta inválida da API.", response.status, mutation && (response.ok || uncertainWriteStatus(response.status))); }
     if (!response.ok) {
       const error = object(payload) && object(payload.error) ? payload.error : null;
-      throw new CorePdvError(typeof error?.message === "string" && error.message.length <= 500 ? error.message : "Operação indisponível.", response.status, mutation && response.status >= 500);
+      throw new CorePdvError(typeof error?.message === "string" && error.message.length <= 500 ? error.message : "Operação indisponível.", response.status, mutation && uncertainWriteStatus(response.status));
     }
     if (!object(payload) || !object(payload.data)) throw new CorePdvError("Resposta inválida da API.", response.status, mutation);
     return payload.data;
