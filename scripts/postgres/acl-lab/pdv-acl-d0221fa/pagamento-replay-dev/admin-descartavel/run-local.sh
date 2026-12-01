@@ -5,11 +5,11 @@ set -euo pipefail
 umask 077
 
 if [ "$#" -ne 7 ]; then
-  echo 'Uso: run-local.sh inventory|permissions|apply|rollback|actor-apply|actor-rollback PG17_BIN ROLES_LIST ROLES_SHA256 SCHEMA_CUSTOM SCHEMA_SHA256 OUTPUT_DIR' >&2
+  echo 'Uso: run-local.sh inventory|permissions|controlled-apply|controlled-rollback|apply|rollback|actor-apply|actor-rollback PG17_BIN ROLES_LIST ROLES_SHA256 SCHEMA_CUSTOM SCHEMA_SHA256 OUTPUT_DIR' >&2
   exit 2
 fi
 mode=$1; pg_bin=$2; roles_file=$3; roles_sha=$4; archive=$5; archive_sha=$6; output_dir=$7
-case "$mode" in inventory|permissions|apply|rollback|actor-apply|actor-rollback) ;; *) echo 'Modo inválido' >&2; exit 2;; esac
+case "$mode" in inventory|permissions|controlled-apply|controlled-rollback|apply|rollback|actor-apply|actor-rollback) ;; *) echo 'Modo inválido' >&2; exit 2;; esac
 case "$pg_bin:$roles_file:$archive" in /*:/*:/*) ;; *) echo 'Binários e arquivos devem ter caminhos absolutos' >&2; exit 2;; esac
 case "$roles_sha$archive_sha" in *[!0-9a-f]*|'') echo 'Hashes devem ser hexadecimais minúsculos' >&2; exit 2;; esac
 [ "${#roles_sha}" -eq 64 ] && [ "${#archive_sha}" -eq 64 ] || { echo 'SHA-256 inválido' >&2; exit 2; }
@@ -21,6 +21,10 @@ for tool in postgres initdb pg_ctl createdb psql pg_restore; do
   [ -x "$pg_bin/$tool" ] || { echo "Binário ausente: $tool" >&2; exit 2; }
 done
 case "$(env -i "$pg_bin/postgres" --version)" in 'postgres (PostgreSQL) 17.'*) ;; *) echo 'Binários devem ser PostgreSQL 17' >&2; exit 2;; esac
+if [ "$mode" = controlled-apply ]; then
+  [ -x "$pg_bin/pg_dump" ] || { echo 'pg_dump 17 ausente' >&2; exit 2; }
+  case "$(env -i "$pg_bin/pg_dump" --version)" in 'pg_dump (PostgreSQL) 17.'*) ;; *) echo 'pg_dump deve ser PostgreSQL 17' >&2; exit 2;; esac
+fi
 [ "$(shasum -a 256 "$roles_file" | awk '{print $1}')" = "$roles_sha" ] || { echo 'Hash do manifesto de roles divergente' >&2; exit 2; }
 [ "$(shasum -a 256 "$archive" | awk '{print $1}')" = "$archive_sha" ] || { echo 'Hash do arquivo de esquema divergente' >&2; exit 2; }
 # The role input is a strict data format, not executable SQL or psql commands:
@@ -47,13 +51,13 @@ if printf '%s\n' "$archive_listing" | LC_ALL=C grep -Eq '(^|[[:space:]])(TABLE D
 fi
 # Avoid restoring extensions, foreign connectivity, event triggers or procedural
 # language objects as superuser. A reviewed synthetic schema without these is required.
-if printf '%s\n' "$archive_listing" | LC_ALL=C grep -Eq '(^|[[:space:]])(EXTENSION|FOREIGN SERVER|FOREIGN DATA WRAPPER|USER MAPPING|EVENT TRIGGER|PROCEDURAL LANGUAGE)([[:space:]]|$)'; then
-  echo 'Arquivo contém extensão, conectividade externa ou evento não permitido' >&2; exit 2
+if printf '%s\n' "$archive_listing" | LC_ALL=C grep -Eq '(^|[[:space:]])(EXTENSION|FOREIGN SERVER|FOREIGN DATA WRAPPER|USER MAPPING|EVENT TRIGGER|PROCEDURAL LANGUAGE|SUBSCRIPTION)([[:space:]]|$)'; then
+  echo 'Arquivo contém extensão, conectividade externa, assinatura ou evento não permitido' >&2; exit 2
 fi
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 # A reviewed manifest is treated only as data; it cannot execute psql or SQL.
 audit_params=()
-if [ "$mode" != inventory ] && [ "$mode" != permissions ]; then
+if [ "$mode" != inventory ] && [ "$mode" != permissions ] && [ "$mode" != controlled-apply ] && [ "$mode" != controlled-rollback ]; then
   manifest="$script_dir/01-manifesto-auditoria.txt"
   [ -f "$manifest" ] || { echo 'Manifesto de auditoria ausente' >&2; exit 2; }
   seen=' '; count=0
@@ -95,10 +99,13 @@ env -i "$pg_bin/pg_restore" --schema-only --file "$lab_root/schema-review.sql" "
 python3 - "$lab_root/schema-review.sql" <<'PYSCAN'
 import pathlib,re,sys
 sql=pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')
-checks=[r'\bGRANT\s+[^;]*(?:\bCREATE\b|\bALL(?:\s+PRIVILEGES)?\b)[^;]*\bON\s+SCHEMA\b',
- r'\b(?:ALTER|CREATE)\s+SCHEMA\b[^;]*\b(?:OWNER\s+TO|AUTHORIZATION)\s+"?anjolav_(?:acl_quarantine|pdv_owner)"?']
-if any(re.search(pattern,sql,re.I|re.S) for pattern in checks):
- raise SystemExit('Arquivo de esquema contém CREATE em schema ou ownership de owner restrito')
+grant_stmts=re.findall(r'\bGRANT\s+[^;]*\bON\s+SCHEMA\b[^;]*;',sql,re.I|re.S)
+restricted=r'\banjolav_(?:acl_quarantine|pdv_owner|context_owner)\b'
+for stmt in grant_stmts:
+ if re.search(r'\b(?:CREATE|ALL(?:\s+PRIVILEGES)?)\b',stmt,re.I) and re.search(restricted,stmt,re.I):
+  raise SystemExit('Esquema concede CREATE a um owner restrito')
+if re.search(r'\b(?:ALTER|CREATE)\s+SCHEMA\b[^;]*\b(?:OWNER\s+TO|AUTHORIZATION)\s+"?anjolav_(?:acl_quarantine|pdv_owner|context_owner)"?',sql,re.I|re.S):
+ raise SystemExit('Esquema atribui ownership de schema a owner restrito')
 PYSCAN
 mkdir -m 700 "$lab_root/socket"
 env -i "$pg_bin/initdb" -D "$lab_root/data" -U postgres --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C >/dev/null
@@ -137,12 +144,31 @@ sysid=$(env -i "$pg_bin/psql" -X -A -t -h "$lab_root/socket" -p 55432 -U postgre
 case "$mode" in
  inventory) sql="$script_dir/00-inventario.sql"; out="$output_real/anjolav-replay-inventario-$nonce.txt";;
  permissions) sql="$script_dir/06-matriz-permissoes.sql"; out="$output_real/anjolav-permissoes-$nonce.txt";;
+ controlled-apply) sql="$script_dir/07-aplicar-controlado.sql"; out="$output_real/anjolav-controlado-$nonce.txt";;
+ controlled-rollback) sql="$script_dir/08-reverter-controlado.sql"; out="$output_real/anjolav-controlado-reversao-$nonce.txt";;
  apply) sql="$script_dir/02-aplicar-como-postgres.sql"; out="$output_real/anjolav-replay-aplicacao-$nonce.txt";;
  rollback) sql="$script_dir/03-reverter-como-postgres.sql"; out="$output_real/anjolav-replay-reversao-$nonce.txt";;
  actor-apply) sql="$script_dir/04-ator-conceder.sql"; out="$output_real/anjolav-ator-aplicacao-$nonce.txt";;
  actor-rollback) sql="$script_dir/05-ator-reverter.sql"; out="$output_real/anjolav-ator-reversao-$nonce.txt";;
 esac
-if [ "$mode" = rollback ]; then
+if [ "$mode" = controlled-apply ] || [ "$mode" = controlled-rollback ]; then
+  # All three connections use this newly-created socket and cannot reach a
+  # pre-existing database. Do not auto-approve or fabricate a manifest.
+  env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
+   -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$script_dir/00-inventario.sql" -o "$output_real/anjolav-antes-$nonce.txt"
+  env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
+   -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$sql" -o "$out"
+  env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
+   -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" -f "$script_dir/00-inventario.sql" -o "$output_real/anjolav-depois-$nonce.txt"
+  if [ "$mode" = controlled-apply ]; then
+    # Preserve only a schema-only synthetic archive, for the reverse operation.
+    env -i "$pg_bin/pg_dump" --schema-only --format=custom -h "$lab_root/socket" -p 55432 -U postgres -d "$db" -f "$lab_root/corrigido.dump"
+    chmod 600 "$lab_root/corrigido.dump"
+    mv "$lab_root/corrigido.dump" "$output_real/anjolav-corrigido-$nonce.dump"
+    shasum -a 256 "$output_real/anjolav-corrigido-$nonce.dump" > "$output_real/anjolav-corrigido-$nonce.sha256"
+    echo "Esquema sintético corrigido: $output_real/anjolav-corrigido-$nonce.dump"
+  fi
+elif [ "$mode" = rollback ]; then
   env -i "$pg_bin/psql" -X -h "$lab_root/socket" -p 55432 -U postgres -d "$db" \
    -v ON_ERROR_STOP=1 -v lab_system_id="$sysid" "${audit_params[@]}" \
    -c "SET anjolav.replay_admin_rollback='REPLAY_ANTIGO_INSEGURO_CONTINUARA_SEM_EXECUTE'" -f "$sql" -o "$out"

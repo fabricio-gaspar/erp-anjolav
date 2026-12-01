@@ -36,7 +36,7 @@ function decode(x, type) {
 const EXT = Object.freeze({ "application/pdf":"pdf", "image/jpeg":"jpg", "image/png":"png", "image/webp":"webp" });
 const hash = x => createHash("sha256").update(x).digest("hex");
 const columns = `a.id::text,a.order_id::text as ordem_servico_id,a.category as categoria,a.filename as nome_arquivo,
-  a.description as descricao,a.object_path,a.content_type,octet_length(a.content)::int as size_bytes,a.created_at`;
+  a.description as descricao,a.object_path,a.content_type,a.size_bytes,a.created_at`;
 const scope = `o.tenant_id=$1::uuid and o.tenant_id=private.current_tenant_id() and o.id=$2::uuid
   and private.has_any_module_access(array['ordens','producao','caixa']::text[])
   and private.can_access_area(case when lower(coalesce(o.origem,'industrial')) in ('residencial','loja') then 'residencial' else 'industrial' end)`;
@@ -53,10 +53,20 @@ export function createDevAttachmentService({ authService }) {
         (current_database()='anjolav_dev_proprio' or current_database() ~ '^anjolav_acl_clone_[a-z0-9_]+$') as dev_database,
         auth.uid()=$1::uuid as actor, private.current_tenant_id()=$2::uuid as tenant,
         coalesce(row_security_active(to_regclass('public.ordens_servico')),false) as order_rls,
-        coalesce(row_security_active(to_regclass('private.anjolav_dev_order_attachments')),false) as file_rls,
-        coalesce((select c.relforcerowsecurity and not pg_has_role(current_user,c.relowner,'MEMBER')
-          from pg_class c where c.oid=to_regclass('private.anjolav_dev_order_attachments')),false) as owner_safe`, [account.id,tenant]);
-      if (s?.api !== true || s.dev_database !== true || s.order_rls !== true || s.file_rls !== true || s.owner_safe !== true) throw unavailable();
+        coalesce((select count(*)=3 and bool_and(row_security_active(c.oid) and c.relforcerowsecurity
+          and not pg_has_role(current_user,c.relowner,'MEMBER')
+          and not has_table_privilege(current_user,c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          and not has_any_column_privilege(current_user,c.oid,'UPDATE')
+          and (select count(*)=2 and bool_and(p.polpermissive and p.polroles=ARRAY[current_user::regrole::oid]
+            and ((p.polcmd='r' and p.polname in ('dev_attachment_read','dev_requests_select','dev_resolutions_select'))
+              or (p.polcmd='a' and p.polname in ('dev_attachment_insert','dev_requests_insert','dev_resolutions_insert'))))
+            from pg_policy p where p.polrelid=c.oid)
+          and not exists(select 1 from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+            where a.grantee not in (c.relowner, current_user::regrole::oid)
+              or (a.grantee=current_user::regrole::oid and (a.is_grantable or a.privilege_type not in ('SELECT','INSERT')))))
+          from pg_class c where c.oid in (to_regclass('private.anjolav_dev_order_attachments'),
+            to_regclass('private.anjolav_dev_attachment_requests'),to_regclass('private.anjolav_dev_attachment_resolutions'))),false) as file_security`, [account.id,tenant]);
+      if (s?.api !== true || s.dev_database !== true || s.order_rls !== true || s.file_security !== true) throw unavailable();
       if (s.actor !== true || s.tenant !== true) throw denied();
       const { rows } = await client.query(`select o.id from public.ordens_servico o where ${scope}`, [tenant,order]);
       if (rows.length !== 1) throw denied();
@@ -87,6 +97,75 @@ export function createDevAttachmentService({ authService }) {
       return data;
     });
   }
+  async function lockOrder(client, tenant, order) {
+    await client.query("select pg_advisory_xact_lock(hashtextextended($1::text,0))", [`${tenant}:dev-attachments:${order}`]);
+  }
+  async function getRequest(client, tenant, order, actor, requestId) {
+    const { rows } = await client.query(`select q.request_id::text,r.outcome,r.attachment_id::text
+      from private.anjolav_dev_attachment_requests q
+      left join private.anjolav_dev_attachment_resolutions r on r.tenant_id=q.tenant_id and r.request_id=q.request_id
+      where q.tenant_id=$1::uuid and q.order_id=$2::uuid and q.created_by=$3::uuid and q.request_id=$4::uuid`,
+    [tenant,order,actor,requestId]);
+    return rows[0] ?? null;
+  }
+  async function pending(input) {
+    keys(input,["accessToken","tenantId","orderId"]);
+    return scoped(input, async ({ client,account,tenant,order }) => {
+      await lockOrder(client,tenant,order);
+      const { rows } = await client.query(`select q.request_id::text from private.anjolav_dev_attachment_requests q
+        left join private.anjolav_dev_attachment_resolutions r on r.tenant_id=q.tenant_id and r.request_id=q.request_id
+        where q.tenant_id=$1::uuid and q.order_id=$2::uuid and q.created_by=$3::uuid and r.request_id is null
+        order by q.created_at,q.request_id limit 2`,[tenant,order,account.id]);
+      if (rows.length > 1) throw unavailable();
+      return { requestId: rows[0]?.request_id ?? null };
+    }, false);
+  }
+  async function reserve(input) {
+    keys(input,["accessToken","tenantId","orderId","requestId"]);
+    const requestId=id(input.requestId);
+    return scoped(input, async ({ client,account,tenant,order }) => {
+      await lockOrder(client,tenant,order);
+      const existing=await getRequest(client,tenant,order,account.id,requestId);
+      if (existing) { if (existing.outcome) throw conflict(); return { requestId }; }
+      const { rows: [state] } = await client.query(`select count(*)::int as total,
+        count(*) filter(where r.request_id is null)::int as open
+        from private.anjolav_dev_attachment_requests q
+        left join private.anjolav_dev_attachment_resolutions r on r.tenant_id=q.tenant_id and r.request_id=q.request_id
+        where q.tenant_id=$1::uuid and q.order_id=$2::uuid and q.created_by=$3::uuid`, [tenant,order,account.id]);
+      if (state.open !== 0) throw new ApiError(409,"attachment_pending","Há um envio pendente neste pedido.");
+      if (state.total >= 500) throw new ApiError(409,"attachment_request_limit","Limite de solicitações atingido.");
+      await client.query(`insert into private.anjolav_dev_attachment_requests(tenant_id,order_id,created_by,request_id)
+        values ($1::uuid,$2::uuid,$3::uuid,$4::uuid)`,[tenant,order,account.id,requestId]);
+      return { requestId };
+    }, false);
+  }
+  async function resolve(input) {
+    keys(input,["accessToken","tenantId","orderId","requestId"]);
+    const requestId=id(input.requestId);
+    return scoped(input, async ({ client,account,tenant,order }) => {
+      await lockOrder(client,tenant,order);
+      let request=await getRequest(client,tenant,order,account.id,requestId);
+      if (!request) {
+        // A reserve request may still be in transit. Persisting this tombstone
+        // prevents a late reserve/upload from creating an attachment later.
+        const { rows: [limit] } = await client.query(`select count(*)::int as total from private.anjolav_dev_attachment_requests
+          where tenant_id=$1::uuid and order_id=$2::uuid and created_by=$3::uuid`,[tenant,order,account.id]);
+        if (limit.total >= 500) throw new ApiError(409,"attachment_request_limit","Limite de solicitações atingido.");
+        await client.query(`insert into private.anjolav_dev_attachment_requests(tenant_id,order_id,created_by,request_id)
+          values($1::uuid,$2::uuid,$3::uuid,$4::uuid)`,[tenant,order,account.id,requestId]);
+        request={ request_id:requestId, outcome:null, attachment_id:null };
+      }
+      if (request.outcome) return { outcome:request.outcome, attachmentId:request.attachment_id };
+      const { rows } = await client.query(`select id::text from private.anjolav_dev_order_attachments
+        where tenant_id=$1::uuid and order_id=$2::uuid and created_by=$3::uuid and request_id=$4::uuid`,
+      [tenant,order,account.id,requestId]);
+      const attachmentId=rows[0]?.id ?? null, outcome=attachmentId ? "committed" : "cancelled";
+      await client.query(`insert into private.anjolav_dev_attachment_resolutions
+        (tenant_id,order_id,created_by,request_id,outcome,attachment_id)
+        values($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6::uuid)`,[tenant,order,account.id,requestId,outcome,attachmentId]);
+      return { outcome, attachmentId };
+    }, false);
+  }
   async function upload(input) {
     keys(input,["accessToken","tenantId","orderId","requestId","category","filename","description","contentType","data"]);
     const requestId=id(input.requestId), name=filename(input.filename), notes=description(input.description);
@@ -94,9 +173,9 @@ export function createDevAttachmentService({ authService }) {
     const bytes=decode(input.data,input.contentType), sha=hash(bytes);
     const fingerprint=hash(JSON.stringify([input.orderId,input.category,name,notes,input.contentType,sha]));
     return scoped(input, async ({ client,account,tenant,order }) => {
-      // Serialize same-order submissions, including retries and quota checks.
-      await client.query("select pg_advisory_xact_lock(hashtextextended($1::text,0))", [`${tenant}:dev-attachments:${order}`]);
-      await client.query("select pg_advisory_xact_lock(hashtextextended($1::text,0))", [`${tenant}:dev-attachment-key:${requestId}`]);
+      await lockOrder(client,tenant,order);
+      const reservation=await getRequest(client,tenant,order,account.id,requestId);
+      if (!reservation || reservation.outcome === "cancelled") throw conflict();
       const { rows: existing } = await client.query(`select a.id::text,a.order_id::text,a.created_by::text,a.request_fingerprint,a.object_path
         from private.anjolav_dev_order_attachments a where a.tenant_id=$1::uuid and a.request_id=$2::uuid`,[tenant,requestId]);
       if (existing.length) {
@@ -104,9 +183,14 @@ export function createDevAttachmentService({ authService }) {
         if (row.order_id!==order || row.created_by!==account.id || row.request_fingerprint!==fingerprint) throw conflict();
         return { id:row.id, object_path:row.object_path, idempotent:true };
       }
-      const { rows: [n] } = await client.query(`select count(*)::int as n from private.anjolav_dev_order_attachments
-        where tenant_id=$1::uuid and order_id=$2::uuid`,[tenant,order]);
-      if (n.n>=100) throw new ApiError(409,"attachment_limit","Limite de anexos deste pedido atingido.");
+      if (reservation.outcome) throw conflict();
+      const { rows: duplicates } = await client.query(`select 1 from private.anjolav_dev_order_attachments
+        where tenant_id=$1::uuid and order_id=$2::uuid and sha256=$3 limit 1`, [tenant,order,sha]);
+      if (duplicates.length) throw new ApiError(409,"attachment_duplicate","Este arquivo já foi registrado neste pedido.");
+      const { rows: [n] } = await client.query(`select count(*)::int as n,coalesce(sum(size_bytes),0)::bigint as bytes
+        from private.anjolav_dev_order_attachments where tenant_id=$1::uuid and order_id=$2::uuid`,[tenant,order]);
+      if (n.n>=50 || BigInt(n.bytes)+BigInt(bytes.length)>64n*1024n*1024n)
+        throw new ApiError(409,"attachment_limit","Limite de anexos deste pedido atingido.");
       const fileId=randomUUID(), objectPath=`${tenant}/${order}/${input.category}/${fileId}.${EXT[input.contentType]}`;
       const { rows } = await client.query(`insert into private.anjolav_dev_order_attachments
         (id,tenant_id,order_id,created_by,request_id,request_fingerprint,category,filename,description,object_path,content_type,content,sha256)
@@ -117,5 +201,5 @@ export function createDevAttachmentService({ authService }) {
       return { ...rows[0], idempotent:false };
     }, false);
   }
-  return Object.freeze({ list,read,upload });
+  return Object.freeze({ list,read,pending,reserve,resolve,upload });
 }

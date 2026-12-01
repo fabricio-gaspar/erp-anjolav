@@ -9,7 +9,7 @@ import { createCoreStockClient } from "@/lib/coreStockClient";
 import { createCoreProductionClient } from "@/lib/coreProductionClient";
 
 type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
-type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string };
+type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string; accountId?: string };
 type CoreAuth = {
   state: State;
   busy: boolean;
@@ -30,6 +30,9 @@ type CoreAuth = {
   listOrderAttachments: (orderId: string, tenantId: string, signal?: AbortSignal) => Promise<CoreAttachment[]>;
   readOrderAttachment: (attachment: CoreAttachment, tenantId: string, signal?: AbortSignal) => Promise<Blob>;
   uploadOrderAttachment: (input: { tenantId: string; orderId: string; requestId: string; category: OrderAttachmentCategory; description: string; file: File }, signal?: AbortSignal) => Promise<unknown>;
+  pendingOrderAttachment: (tenantId: string, orderId: string, signal?: AbortSignal) => Promise<string | null>;
+  reserveOrderAttachment: (tenantId: string, orderId: string, requestId: string, signal?: AbortSignal) => Promise<void>;
+  resolveOrderAttachment: (tenantId: string, orderId: string, requestId: string, signal?: AbortSignal) => Promise<"committed" | "cancelled">;
   stock: <T>(operation: (client: ReturnType<typeof createCoreStockClient>) => Promise<T>) => Promise<T>;
   pdv: <T>(operation: (client: ReturnType<typeof createCorePdvClient>) => Promise<T>) => Promise<T>;
   production: <T>(operation: (client: ReturnType<typeof createCoreProductionClient>) => Promise<T>) => Promise<T>;
@@ -53,6 +56,15 @@ function sessionExpiry(accessToken: string, expiresIn: number): number {
   }
 }
 
+function sessionAccountId(accessToken: string): string {
+  try {
+    const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const id = JSON.parse(atob(payload)).sub;
+    if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new Error();
+    return id.toLowerCase();
+  } catch { throw new Error("Identidade da sessão indisponível."); }
+}
+
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
     const auth = createCoreAuthClient({ baseUrl: origin });
@@ -74,7 +86,7 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     if (result.state === "authenticated") {
       challengeRef.current = null;
       setState({ phase: "authenticated", context: result.context, challenge: null,
-        expiresAt: sessionExpiry(result.accessToken, result.accessTokenExpiresIn), cacheScope: crypto.randomUUID() });
+        expiresAt: sessionExpiry(result.accessToken, result.accessTokenExpiresIn), accountId: sessionAccountId(result.accessToken), cacheScope: crypto.randomUUID() });
       return;
     }
     const challenge: Challenge = {
@@ -196,7 +208,7 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
         const session = await clients.auth.refresh();
         const context = await clients.auth.context();
         setState({ phase: "authenticated", context, challenge: null,
-          expiresAt: sessionExpiry(session.accessToken, session.accessTokenExpiresIn), cacheScope: crypto.randomUUID() });
+          expiresAt: sessionExpiry(session.accessToken, session.accessTokenExpiresIn), accountId: sessionAccountId(session.accessToken), cacheScope: crypto.randomUUID() });
       } catch (error) {
         reset();
         throw error;
@@ -215,6 +227,9 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
     listOrderAttachments: (orderId, tenantId, signal) => withFiles(signal, files => files.list(orderId, tenantId, signal)),
     readOrderAttachment: (attachment, tenantId, signal) => withFiles(signal, files => files.read(attachment, tenantId, signal)),
     uploadOrderAttachment: (input, signal) => withFiles(signal, files => files.upload(input, signal)),
+    pendingOrderAttachment: (tenantId, orderId, signal) => withFiles(signal, files => files.pending(tenantId, orderId, signal)),
+    reserveOrderAttachment: (tenantId, orderId, requestId, signal) => withFiles(signal, files => files.reserve(tenantId, orderId, requestId, signal)),
+    resolveOrderAttachment: (tenantId, orderId, requestId, signal) => withFiles(signal, files => files.resolve(tenantId, orderId, requestId, signal)),
     stock: async operation => {
       if (!coreStockEnabled() || !clients.stock || state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt) throw new Error("Estoque indisponível ou sessão expirada.");
       const token = clients.auth.getAccessToken();

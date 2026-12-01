@@ -12,6 +12,8 @@ import {
   saveOfflineAuthSnapshot,
 } from "@/lib/offlineStore";
 import { toast } from "sonner";
+import { coreLegacyAuthEnabled } from "@/dev/coreDevMode";
+import { useCoreAuth } from "@/dev/CoreAuthProvider";
 
 interface Funcionario {
   id: string;
@@ -55,6 +57,10 @@ const EMPTY_SECURITY_CONTEXT: AuthSecurityContext = {
 };
 
 interface AuthContextType {
+  provider: "supabase" | "core";
+  authenticated: boolean;
+  authPhase: "signed_out" | "challenge" | "authenticated" | "invalid";
+  restoreSession?: () => Promise<void>;
   session: Session | null;
   user: User | null;
   funcionario: Funcionario | null;
@@ -77,6 +83,10 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  return coreLegacyAuthEnabled() ? <CoreLegacyAuthBridge>{children}</CoreLegacyAuthBridge> : <SupabaseAuthProvider>{children}</SupabaseAuthProvider>;
+}
+
+function SupabaseAuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -449,6 +459,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider
       value={{
+        provider: "supabase",
+        authenticated: !!session,
+        authPhase: session ? "authenticated" : "signed_out",
         session,
         user,
         funcionario,
@@ -472,6 +485,73 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
+}
+
+// Core sessions are not Supabase sessions. Only the fields actually returned by
+// the API are mapped; legacy operations remain disabled until separately ported.
+function CoreLegacyAuthBridge({ children }: { children: ReactNode }) {
+  const core = useCoreAuth();
+  const queryClient = useQueryClient();
+  const raw = core.state.context;
+  const profile = raw?.profile;
+  const tenant = raw?.tenantContext;
+  const sec = raw?.securityContext;
+  const tenants: TenantSummary[] = Array.isArray(tenant?.tenants)
+    ? tenant.tenants.filter((item): item is TenantSummary => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+      const t = item as Record<string, unknown>;
+      return typeof t.id === "string" && typeof t.name === "string" && typeof t.slug === "string" &&
+        ["owner", "admin", "member"].includes(String(t.role)) && typeof t.active === "boolean";
+    }) : [];
+  const active = tenants.filter(item => item.id === tenant?.activeTenantId && item.active === true);
+  const profileValid = profile && typeof profile.id === "string" && typeof profile.nome === "string" &&
+    typeof profile.cargo === "string" && (profile.email === null || typeof profile.email === "string") &&
+    (profile.avatar_url === null || typeof profile.avatar_url === "string") &&
+    (profile.departamento === null || typeof profile.departamento === "string");
+  const securityValid = sec && typeof sec.tenantId === "string" && sec.tenantId === tenant?.activeTenantId &&
+    typeof sec.isAdmin === "boolean" && typeof sec.requireMfaForAdmins === "boolean" &&
+    (sec.currentAal === "aal1" || sec.currentAal === "aal2") && typeof sec.mfaSatisfied === "boolean" &&
+    (!sec.isAdmin || !sec.requireMfaForAdmins || (sec.currentAal === "aal2" && sec.mfaSatisfied === true));
+  const authenticated = core.state.phase === "authenticated" && !!core.state.expiresAt &&
+    core.state.expiresAt > Date.now() && !!profileValid && !!securityValid && active.length === 1;
+  const funcionario: Funcionario | null = authenticated ? {
+    id: profile.id as string, nome: profile.nome as string, cargo: profile.cargo as string,
+    email: profile.email as string | null, avatar_url: profile.avatar_url as string | null,
+    departamento: profile.departamento as string | null,
+  } : null;
+  const security: AuthSecurityContext = authenticated ? {
+    tenantId: sec.tenantId as string, isAdmin: sec.isAdmin === true,
+    requireMfaForAdmins: sec.requireMfaForAdmins === true, currentAal: sec.currentAal as "aal1" | "aal2",
+    mfaSatisfied: sec.mfaSatisfied === true, policyUpdatedAt: typeof sec.policyUpdatedAt === "string" ? sec.policyUpdatedAt : null,
+  } : { ...EMPTY_SECURITY_CONTEXT, mfaSatisfied: false };
+  const unavailable = () => new Error("Operação indisponível na ponte DEV; requer migração e autorização próprias.");
+  useEffect(() => { queryClient.clear(); }, [queryClient, core.state.cacheScope]);
+  const signOut = async () => {
+    try {
+      if (core.state.phase === "challenge") core.cancelChallenge();
+      else if (core.state.phase === "authenticated") await core.logout();
+    } finally { queryClient.clear(); }
+  };
+  return <AuthContext.Provider value={{
+    provider: "core", authenticated,
+    authPhase: core.state.phase === "challenge" ? "challenge" : authenticated ? "authenticated" : core.state.phase === "authenticated" ? "invalid" : "signed_out",
+    restoreSession: core.refresh,
+    // Do not synthesize a Supabase User or Session from a core token.
+    session: null, user: null, funcionario,
+    activeTenant: authenticated ? active[0] : null, tenants: authenticated ? tenants : [],
+    isPlatformAdmin: authenticated && tenant?.platformAdmin === true,
+    security, mfaChallengeRequired: core.state.phase === "challenge", loading: core.busy,
+    signIn: async (login, password) => {
+      try { await core.login(login, password); return { error: null }; }
+      catch (error) { return { error: error instanceof Error ? error : unavailable() }; }
+    },
+    signOut, signOutAllSessions: async () => { throw unavailable(); },
+    revokeOtherSessions: async () => ({ error: unavailable() }),
+    refreshSecurityContext: async () => { throw unavailable(); },
+    resetPassword: async () => ({ error: unavailable() }),
+    updatePassword: async () => ({ error: unavailable() }),
+    switchTenant: async () => ({ error: unavailable() }),
+  }}>{children}</AuthContext.Provider>;
 }
 
 // O hook compartilha o contexto no mesmo módulo para manter a API pública existente.

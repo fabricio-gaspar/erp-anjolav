@@ -25,8 +25,16 @@ import {
 } from "@/lib/appRoutes";
 import { getCanonicalPdvPath, getPdvFrontPath } from "@/lib/authorization";
 import { useCaixaAberto } from "@/hooks/useCaixa";
+import { coreAdminActivationEnabled, coreLegacyAuthEnabled, coreManualRecoveryEnabled } from "@/dev/coreDevMode";
+import { useLegacyActivationSecret } from "@/dev/LegacyActivationContext";
 import { ADMIN_ROUTES, type AdminRoutePath } from "@/lib/adminRoutes";
 import { PdvModuleDialog } from "@/components/layout/PdvModuleDialog";
+
+const CoreMfa = lazy(() => import("./dev/CoreMfa"));
+const CoreAdminActivationConsume = lazy(() => import("./dev/CoreAdminActivation").then(module => ({ default: module.CoreAdminActivationConsume })));
+const CoreAdminActivationIssue = lazy(() => import("./dev/CoreAdminActivation").then(module => ({ default: module.CoreAdminActivationIssue })));
+const CoreForgotPassword = lazy(() => import("./dev/CorePasswordRecovery").then(module => ({ default: module.CoreForgotPassword })));
+const CorePasswordRecovery = lazy(() => import("./dev/CorePasswordRecovery").then(module => ({ default: module.CorePasswordRecovery })));
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Clientes = lazy(() => import("./pages/Clientes"));
@@ -288,6 +296,11 @@ function LegacyRouteRedirect({ redirect }: { redirect: LegacyRouteRedirect }) {
   return <AuthorizedRouteRedirect redirect={redirect} />;
 }
 
+function LegacyCoreActivation() {
+  const secret = useLegacyActivationSecret();
+  return <CoreAdminActivationConsume secret={secret} />;
+}
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
@@ -330,10 +343,13 @@ const App = () => (
               <Route path="/login" element={<Login />} />
               <Route path="/login/central" element={<Login />} />
               <Route path="/login/pdv" element={<Login />} />
-              <Route path="/mfa" element={<MfaChallenge />} />
+              <Route path="/mfa" element={coreLegacyAuthEnabled() ? <CoreMfa /> : <MfaChallenge />} />
               <Route path="/signup" element={<Navigate to="/login" replace />} />
-              <Route path="/forgot-password" element={<ForgotPassword />} />
-              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/forgot-password" element={coreLegacyAuthEnabled() ? <CoreForgotPassword /> : <ForgotPassword />} />
+              <Route path="/reset-password" element={coreLegacyAuthEnabled() ? (coreManualRecoveryEnabled() ? <CorePasswordRecovery /> : <main role="alert">Recuperação indisponível.</main>) : <ResetPassword />} />
+              {coreLegacyAuthEnabled() && coreManualRecoveryEnabled() && <Route path="/redefinir-senha" element={<CorePasswordRecovery />} />}
+              {coreLegacyAuthEnabled() && coreAdminActivationEnabled() && <Route path="/ativacao-admin" element={<LegacyCoreActivation />} />}
+              {coreLegacyAuthEnabled() && coreAdminActivationEnabled() && <Route path="/admin/ativacoes" element={<CoreAdminActivationIssue />} />}
 
               {APP_ROUTES.map((route) => {
                 const Page = ROUTE_COMPONENTS[route.path];
@@ -470,7 +486,7 @@ const App = () => (
               ))}
 
               {/* Portal do Cliente - Rota pública */}
-              <Route path="/portal/:codigo" element={<PortalCliente />} />
+              <Route path="/portal/:codigo" element={coreLegacyAuthEnabled() ? <main role="alert">Portal ainda indisponível na API própria.</main> : <PortalCliente />} />
 
               <Route path="*" element={<NotFound />} />
             </PdvRouteLayer>

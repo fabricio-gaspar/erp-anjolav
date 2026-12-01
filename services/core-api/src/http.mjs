@@ -247,12 +247,14 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
         }
         const handler = isDirectory ? customerDetails.directory : key === "POST /v1/customers/get" ? customerDetails.get : customerDetails.addresses;
         json(response, 200, { data: await handler({ ...payload, accessToken }) });
-      } else if (["POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
+      } else if (["POST /v1/pdv/offline/ready", "POST /v1/pdv/offline/orders/create", "POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
         "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position"].includes(key)) {
         const accessToken = bearer(request);
         if (!pdv) throw new ApiError(503, "pdv_unavailable", "PDV indisponível.");
         const payload = await body(request, config.requestBodyLimitBytes);
         const handlers = {
+          "POST /v1/pdv/offline/ready": pdv.offlineReady,
+          "POST /v1/pdv/offline/orders/create": pdv.offlineCreate,
           "POST /v1/pdv/cash-registers/open": pdv.openCashRegisters,
           "POST /v1/pdv/orders/search": pdv.search,
           "POST /v1/pdv/orders/items": pdv.items,
@@ -307,7 +309,7 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
         const input = { ...payload, accessToken };
         const result = detail ? await catalog.getProduct(input) : services ? await catalog.listServices(input) : await catalog.listProducts(input);
         json(response, 200, { data: result });
-      } else if (["POST /v1/dev-order-attachments/list", "POST /v1/dev-order-attachments/read", "POST /v1/dev-order-attachments/upload"].includes(key)) {
+      } else if (["POST /v1/dev-order-attachments/list", "POST /v1/dev-order-attachments/read", "POST /v1/dev-order-attachments/pending", "POST /v1/dev-order-attachments/reserve", "POST /v1/dev-order-attachments/resolve", "POST /v1/dev-order-attachments/upload"].includes(key)) {
         if (!localFileRequest(request, config)) throw new ApiError(404, "not_found", "Rota não encontrada.");
         const accessToken = bearer(request);
         if (!devAttachments) throw new ApiError(503, "files_unavailable", "Anexos indisponíveis.");
@@ -322,6 +324,9 @@ export function createApiServer({ auth, customers, customerDetails = null, pdv =
           const payload = await body(request, isUpload ? 11_200_000 : config.requestBodyLimitBytes);
           const args = { ...payload, accessToken };
           if (key.endsWith("/list")) json(response, 200, { data: await devAttachments.list(args) });
+          else if (key.endsWith("/pending")) json(response, 200, { data: await devAttachments.pending(args) });
+          else if (key.endsWith("/reserve")) json(response, 200, { data: await devAttachments.reserve(args) });
+          else if (key.endsWith("/resolve")) json(response, 200, { data: await devAttachments.resolve(args) });
           else if (key.endsWith("/upload")) json(response, 200, { data: await devAttachments.upload(args) });
           else {
             const data = await devAttachments.read(args);

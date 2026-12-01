@@ -16,7 +16,30 @@ interface ProtectedRouteProps {
   platformAdminOnly?: boolean;
 }
 
-export function ProtectedRoute({
+// In the core bridge the API has not supplied legacy area/module permissions,
+// and legacy screens still depend on Supabase. Never render them on inference.
+export function ProtectedRoute(props: ProtectedRouteProps) {
+  const { provider } = useAuth();
+  return provider === "core" ? <CoreProtectedRoute {...props} /> : <SupabaseProtectedRoute {...props} />;
+}
+
+function CoreProtectedRoute({ requiredArea }: ProtectedRouteProps) {
+  const { authenticated, loading, mfaChallengeRequired, authPhase, signOut } = useAuth();
+  const location = useLocation();
+  if (loading) return <div role="status">Validando sessão…</div>;
+  if (mfaChallengeRequired) return <Navigate to="/mfa" state={{ from: location }} replace />;
+  if (authPhase === "invalid") return <div role="alert">Contexto de autenticação inválido. <Button onClick={() => void signOut()}>Sair</Button></div>;
+  if (!authenticated) return <Navigate to={getLoginPath(location.pathname, requiredArea)} state={{ from: location }} replace />;
+  return <div className="min-h-screen flex items-center justify-center bg-background p-4" role="alert">
+    <div className="w-full max-w-md rounded-xl border bg-card p-6 text-center">
+      <h1 className="text-xl font-bold">Módulo ainda indisponível no DEV próprio</h1>
+      <p className="mt-2 text-sm text-muted-foreground">A sessão foi autenticada. Este módulo aguarda autorização e integração de dados pela API própria.</p>
+      <Button className="mt-6" onClick={() => void signOut()}>Sair</Button>
+    </div>
+  </div>;
+}
+
+function SupabaseProtectedRoute({
   children,
   requiredArea,
   requiredModule,

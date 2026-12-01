@@ -20,14 +20,14 @@ export const pdvBrowserOnline = () => typeof navigator !== "undefined" && naviga
 const uncertainWriteStatus = (status: number) => [408, 409, 425, 429].includes(status) || status >= 500;
 
 export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeof createCoreAuthClient>, "getAccessToken">) {
-  async function post(path: string, input: object, mutation = false): Promise<Record<string, unknown>> {
+  async function post(path: string, input: object, mutation = false, signal?: AbortSignal): Promise<Record<string, unknown>> {
     if (mutation && !pdvBrowserOnline()) throw new CorePdvError("Sem conexão: operações do PDV não são registradas nem enfileiradas offline.", null, false);
     const token = auth.getAccessToken();
     if (!token) throw new CorePdvError("Entre novamente para continuar.", 401, false);
     let response: Response;
     try {
       response = await fetch(`${baseUrl}${path}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(input) });
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(input), signal });
     } catch { throw new CorePdvError("Falha de conexão com a API.", null, mutation); }
     let payload: unknown;
     try { payload = await response.json(); } catch { throw new CorePdvError("Resposta inválida da API.", response.status, mutation && (response.ok || uncertainWriteStatus(response.status))); }
@@ -67,6 +67,21 @@ export function createCorePdvClient(baseUrl: string, auth: Pick<ReturnType<typeo
       const result = await post("/v1/pdv/orders/create", { ...scope, ...input }, true);
       if (!object(result.order) || !uuid(result.order.id)) throw new CorePdvError("Resposta de lançamento inválida; consulte o ROL.", null, true);
       return result;
+    },
+    async offlineReady(scope: Scope, expectedActorId: string) {
+      const data = await post("/v1/pdv/offline/ready", { ...scope, expectedActorId });
+      if (data.ready !== true) throw invalid();
+    },
+    async offlineCreate(scope: Scope, expectedActorId: string, input: PdvSaleRequest) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 30_000);
+      try {
+        const result = await post("/v1/pdv/offline/orders/create", { ...scope, ...input, expectedActorId }, true, controller.signal);
+        if (!object(result.order) || !uuid(result.order.id) || typeof result.reconciled !== "boolean") {
+          throw new CorePdvError("Resposta inválida; a operação permanecerá pendente.", null, true);
+        }
+        return result;
+      } finally { window.clearTimeout(timer); }
     },
     async receive(scope: Scope, input: { orderId: string; cashRegisterId: string; moment: "ENTRADA" | "RETIRADA"; payment: PdvManualPayment | PdvManualPayment[]; idempotencyKey: string }) {
       const result = await post("/v1/pdv/orders/receive", { ...scope, ...input }, true);

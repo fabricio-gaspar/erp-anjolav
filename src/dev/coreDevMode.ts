@@ -50,3 +50,6 @@ export const coreProductionEnabled = () => coreDevEnabled() && import.meta.env.V
 
 export const coreManualRecoveryEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
   import.meta.env.VITE_DEV_MANUAL_PASSWORD_RESET === "core" && localFilesOriginAllowed();
+
+export const coreLegacyAuthEnabled = () => import.meta.env.DEV && coreDevEnabled() &&
+  import.meta.env.VITE_DEV_LEGACY_AUTH === "core" && localFilesOriginAllowed();

@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { captureAdminActivationFragment } from "./dev/adminActivationFragment";
 import { rejectRecoveryUrlSecret } from "./dev/recoveryUrlGuard";
 import { createRoot } from "react-dom/client";
-import { coreDevEnabled, coreDevOrigin, coreFilesEnabled } from "./dev/coreDevMode";
+import { coreDevEnabled, coreDevOrigin, coreFilesEnabled, coreLegacyAuthEnabled } from "./dev/coreDevMode";
 import "./index.css";
 import "./styles/pdv-dialogs.css";
 import "./styles/consulta-rol.css";
@@ -24,6 +24,14 @@ async function start() {
     coreDevOrigin();
     if (import.meta.env.VITE_DEV_ORDER_ATTACHMENTS === "core" && !coreFilesEnabled()) {
       throw new Error("Origem de anexos DEV não autorizada.");
+    }
+    if (import.meta.env.VITE_DEV_LEGACY_AUTH === "core" && !coreLegacyAuthEnabled()) throw new Error("Ponte do ERP exige DEV local direto.");
+    if (coreLegacyAuthEnabled()) {
+      const [{ default: App }, { CoreAuthProvider }, { LegacyActivationProvider }] = await Promise.all([
+        import("./App"), import("./dev/CoreAuthProvider"), import("./dev/LegacyActivationContext"),
+      ]);
+      root.render(<StrictMode><CoreAuthProvider origin={coreDevOrigin()}><LegacyActivationProvider secret={activationCapture?.secret ?? null}><App /></LegacyActivationProvider></CoreAuthProvider></StrictMode>);
+      return;
     }
     const { default: CoreDevApp } = await import("./dev/CoreDevApp");
     root.render(<StrictMode><CoreDevApp activationSecret={activationCapture?.secret ?? null} /></StrictMode>);

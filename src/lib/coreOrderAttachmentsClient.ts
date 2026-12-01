@@ -78,6 +78,29 @@ export function createCoreOrderAttachmentsClient({ baseUrl, authClient, fetch: f
       if (bytes.byteLength !== contentLength) throw new CoreAttachmentError("Resposta de anexo inválida.");
       return new Blob([bytes], { type: "application/octet-stream" });
     },
+    async pending(tenantId: string, orderId: string, signal?: AbortSignal): Promise<string | null> {
+      if (!UUID.test(tenantId) || !UUID.test(orderId)) throw new CoreAttachmentError("Referência inválida.", 400);
+      const response = await request("/v1/dev-order-attachments/pending", { tenantId, orderId }, signal);
+      const value: unknown = await response.json().catch(() => null);
+      if (!object(value) || !object(value.data) || !(value.data.requestId === null ||
+        (typeof value.data.requestId === "string" && UUID.test(value.data.requestId)))) throw new CoreAttachmentError("Resposta de anexo inválida.");
+      return value.data.requestId as string | null;
+    },
+    async reserve(tenantId: string, orderId: string, requestId: string, signal?: AbortSignal): Promise<void> {
+      if (![tenantId,orderId,requestId].every(value => UUID.test(value))) throw new CoreAttachmentError("Referência inválida.", 400);
+      const response = await request("/v1/dev-order-attachments/reserve", { tenantId, orderId, requestId }, signal);
+      const value: unknown = await response.json().catch(() => null);
+      if (!object(value) || !object(value.data) || value.data.requestId !== requestId) throw new CoreAttachmentError("Resposta de anexo inválida.");
+    },
+    async resolve(tenantId: string, orderId: string, requestId: string, signal?: AbortSignal): Promise<"committed" | "cancelled"> {
+      if (![tenantId,orderId,requestId].every(value => UUID.test(value))) throw new CoreAttachmentError("Referência inválida.", 400);
+      const response = await request("/v1/dev-order-attachments/resolve", { tenantId, orderId, requestId }, signal);
+      const value: unknown = await response.json().catch(() => null);
+      if (!object(value) || !object(value.data) ||
+        !((value.data.outcome === "cancelled" && value.data.attachmentId === null) ||
+          (value.data.outcome === "committed" && typeof value.data.attachmentId === "string" && UUID.test(value.data.attachmentId)))) throw new CoreAttachmentError("Resposta de anexo inválida.");
+      return value.data.outcome as "committed" | "cancelled";
+    },
     async upload(input: { tenantId: string; orderId: string; requestId: string; category: OrderAttachmentCategory; description: string; file: File }, signal?: AbortSignal) {
       if (import.meta.env.VITE_DEV_DB_ATTACHMENTS !== "core" || !UUID.test(input.tenantId) || !UUID.test(input.orderId) || !UUID.test(input.requestId) ||
           !ORDER_ATTACHMENT_CATEGORIES.some(category => category === input.category) || input.description.length > 2000) throw new CoreAttachmentError("Parâmetros de anexo inválidos.", 400);

@@ -3,6 +3,7 @@ SELECT set_config('anjolav.replay_admin_guard','LOCAL_DESCARTAVEL_REPLAY',false)
 SELECT set_config('anjolav.replay_admin_system_id', :'lab_system_id',false);
 BEGIN;
 SET LOCAL search_path=pg_catalog;
+SET LOCAL standard_conforming_strings=on;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='120s';
 DO $target$
@@ -87,6 +88,76 @@ BEGIN
   UNION ALL (SELECT * FROM observed_audit EXCEPT SELECT * FROM expected_audit)) d;
  IF diffs<>0 THEN RAISE EXCEPTION 'Catálogo divergente da auditoria (% categorias)',diffs; END IF;
 END $audit$;
+DO $context_surface$
+DECLARE ctx oid; pdv oid; bad integer;
+BEGIN
+ SELECT oid INTO ctx FROM pg_roles WHERE rolname='anjolav_context_owner';
+ SELECT oid INTO pdv FROM pg_roles WHERE rolname='anjolav_pdv_owner';
+ IF ctx IS NULL OR pdv IS NULL THEN RAISE EXCEPTION 'Owners de contexto e PDV ausentes'; END IF;
+ -- No function owned by pdv may be exposed when the helper is granted; no
+ -- trigger can reach it indirectly even without an explicit EXECUTE grant.
+ IF EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+    WHERE p.proowner=pdv AND a.grantee<>pdv)
+ OR EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE p.proowner=pdv AND NOT t.tgisinternal)
+ THEN RAISE EXCEPTION 'Owner PDV já possui função exposta ou trigger'; END IF;
+ -- These are the ten definer bodies isolated by stage 02; an extra or changed
+ -- context-owner function is not silently authorized by moving the helper.
+ WITH expected(sig,digest) AS (VALUES
+ ('private.admin_mfa_satisfied(uuid)','f8fd89367a9850a6951b349b1b176fec'),
+ ('private.can_access_area(text)','51c2b66924596bef78f881cd6e087172'),
+ ('private.current_tenant_id()','b89b7ae3e805d8a0df19c4c75f60c2de'),
+ ('private.has_any_module_access(text[])','1e7e54e6e31d05ea1bb45e9c07049cfd'),
+ ('private.is_platform_admin(uuid)','c342b17acbeee019a82eab52ee2113ac'),
+ ('private.is_tenant_admin(uuid)','355147c5fbf91d77052861b9e5475205'),
+ ('private.is_tenant_admin_member(uuid)','5b959d6ce6e39324ae99f8678c459690'),
+ ('private.is_tenant_member(uuid)','e6b02d9842d265883fe3f83861f958fb'),
+ ('public.get_my_security_context()','31fc39d704cc5500b588bf0938cd6449'),
+ ('public.get_my_tenant_context()','cf2e223366c016935f808a534e179799'))
+ SELECT count(*) INTO bad FROM expected e LEFT JOIN pg_proc p ON p.oid=to_regprocedure(e.sig)
+ WHERE p.oid IS NULL OR p.proowner<>ctx OR NOT p.prosecdef OR md5(pg_get_functiondef(p.oid))<>e.digest;
+ IF bad<>0 OR (SELECT count(*) FROM pg_proc WHERE proowner=ctx)<>10
+  OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.proowner=ctx AND pg_get_functiondef(p.oid) ~* '\mpdv_actor_allowed\M')
+ THEN RAISE EXCEPTION 'Conjunto de funções do contexto divergente'; END IF;
+ -- SECURITY DEFINER bodies use these schemas in their search paths. A role
+ -- capable of CREATE there could shadow names used in a privileged function.
+ IF EXISTS (SELECT 1 FROM pg_roles r CROSS JOIN pg_namespace n
+  WHERE r.rolname<>'postgres' AND r.rolname !~ '^pg_' AND n.nspname IN ('public','private','auth')
+   AND has_schema_privilege(r.oid,n.oid,'CREATE')) THEN
+  RAISE EXCEPTION 'Schema de função privilegiada gravável por outro papel'; END IF;
+END $context_surface$;
+
+CREATE TEMP TABLE tenant_memberships (user_id uuid,tenant_id uuid) ON COMMIT DROP;
+CREATE TEMP TABLE tenants (id uuid) ON COMMIT DROP;
+CREATE TEMP TABLE funcionarios (id uuid,user_id uuid,tenant_id uuid) ON COMMIT DROP;
+CREATE TEMP TABLE modulo_permissoes (funcionario_id uuid,tenant_id uuid) ON COMMIT DROP;
+CREATE TEMP TABLE area_permissoes (user_id uuid) ON COMMIT DROP;
+CREATE POLICY ref_actor ON pg_temp.tenant_memberships FOR SELECT TO anjolav_context_owner
+ USING (user_id=(SELECT auth.uid()));
+CREATE POLICY ref_actor ON pg_temp.tenants FOR SELECT TO anjolav_context_owner
+ USING (EXISTS (SELECT 1 FROM public.tenant_memberships m WHERE m.tenant_id=tenants.id AND m.user_id=(SELECT auth.uid())));
+CREATE POLICY ref_actor ON pg_temp.funcionarios FOR SELECT TO anjolav_context_owner
+ USING (user_id=(SELECT auth.uid()));
+CREATE POLICY ref_actor ON pg_temp.modulo_permissoes FOR SELECT TO anjolav_context_owner
+ USING (EXISTS (SELECT 1 FROM public.funcionarios f WHERE f.id=modulo_permissoes.funcionario_id
+ AND f.tenant_id=modulo_permissoes.tenant_id AND f.user_id=(SELECT auth.uid())));
+CREATE POLICY ref_actor ON pg_temp.area_permissoes FOR SELECT TO anjolav_context_owner
+ USING (user_id=(SELECT auth.uid()));
+DO $policy_equivalence$
+DECLARE r record;
+BEGIN
+ FOR r IN SELECT * FROM (VALUES
+ ('tenant_memberships','anjolav_ctx_memberships'),('tenants','anjolav_ctx_tenants'),
+ ('funcionarios','anjolav_ctx_employees'),('modulo_permissoes','anjolav_ctx_modules'),
+ ('area_permissoes','anjolav_ctx_areas')) AS v(tab,pol) LOOP
+  IF NOT EXISTS (SELECT 1 FROM pg_policy actual JOIN pg_policy reference
+    ON reference.polrelid=to_regclass('pg_temp.'||r.tab) AND reference.polname='ref_actor'
+    WHERE actual.polrelid=to_regclass('public.'||r.tab) AND actual.polname=r.pol
+      AND pg_get_expr(actual.polqual,actual.polrelid) IS NOT DISTINCT FROM pg_get_expr(reference.polqual,reference.polrelid)
+      AND actual.polwithcheck IS NULL) THEN
+   RAISE EXCEPTION 'Expressão da policy diverge da etapa 02: %.%',r.tab,r.pol;
+  END IF;
+ END LOOP;
+END $policy_equivalence$;
 DO $actor_preflight$
 DECLARE p record; ctx oid; pdv oid; quarantine oid; r record; col record; expected_acl aclitem[];
 BEGIN
@@ -119,7 +190,7 @@ BEGIN
   RAISE EXCEPTION 'Actor helper ou ACL fora do estado exato esperado'; END IF;
  -- This is deliberately narrower than accepting any enabled RLS policy: only the
  -- stage-02 named SELECT policy can apply, with no additional PUBLIC policy.
- -- The audited manifest binds expressions; a human must review their semantics.
+ -- Os caminhos de aplicação verificam adicionalmente as expressões compiladas.
  FOR r IN SELECT * FROM (VALUES
   ('tenant_memberships','anjolav_ctx_memberships',ARRAY['tenant_id','user_id','enabled','is_active','role']::text[]),
   ('tenants','anjolav_ctx_tenants',ARRAY['id','status','nome','slug']::text[]),

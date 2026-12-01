@@ -8,6 +8,8 @@ import { CorePdvError, pdvBrowserOnline, type PdvOrder, type PdvItem, type Catal
 import type { CustomerSearchArea, CustomerSearchItem } from "@/lib/coreCustomerClient";
 import { CorePdvPaymentFields, newPaymentDraft, parsePaymentDrafts, type PaymentDraft } from "./CorePdvPaymentFields";
 import { CorePdvCartItem, newCartRow, type PdvCartRow } from "./CorePdvCartItem";
+import { corePdvQueueChannel, enqueueCorePdv, listCorePdvQueue, removeConfirmedCorePdv, syncCorePdvQueue, type QueueEntry } from "@/lib/corePdvQueue";
+import type { PdvSaleRequest } from "@/lib/pdvSale";
 import { useCoreAuth } from "./CoreAuthProvider";
 import { coreStockEnabled, coreFilesEnabled } from "./coreDevMode";
 import { CorePdvAttachmentPanel } from "./CorePdvAttachmentPanel";
@@ -56,6 +58,16 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   const [nextItem, setNextItem] = useState<string | null>(null);
   const [payments, setPayments] = useState<PaymentDraft[]>(() => [newPaymentDraft()]);
   const [moment, setMoment] = useState<"ENTRADA" | "RETIRADA">("RETIRADA");
+  const queueEnabled = import.meta.env.VITE_DEV_PDV_OFFLINE === "core";
+  const actorId = auth.state.accountId;
+  const [queue, setQueue] = useState<QueueEntry[]>([]);
+  const [queueError, setQueueError] = useState("");
+  const [queueLoading, setQueueLoading] = useState(false);
+  const [queueVersion, setQueueVersion] = useState(0);
+  const [permitVersion, setPermitVersion] = useState(0);
+  const [permit, setPermit] = useState<{ actorId: string; tenantId: string; area: CustomerSearchArea; until: number } | null>(null);
+  const [acceptServerPricing, setAcceptServerPricing] = useState(false);
+  const validOfflinePermit = Boolean(queueEnabled && actorId && permit && permit.actorId === actorId && permit.tenantId === tenantId && permit.area === area && Date.now() < permit.until);
 
   useEffect(() => {
     const update = () => setBrowserOnline(pdvBrowserOnline());
@@ -64,6 +76,36 @@ function PdvContent({ tenantId }: { tenantId: string }) {
     update();
     return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
   }, []);
+
+  useEffect(() => {
+    if (!queueEnabled || !actorId || !browserOnline) return;
+    let active = true;
+    setPermit(null);
+    void auth.pdv(client => client.offlineReady({ tenantId, area }, actorId)).then(() => {
+      if (active) setPermit({ actorId, tenantId, area, until: Math.min(Date.now() + 5 * 60_000, auth.state.expiresAt || 0) });
+    }).catch(() => { if (active) setPermit(null); });
+    return () => { active = false; };
+  }, [queueEnabled, actorId, tenantId, area, browserOnline, auth.state.cacheScope, permitVersion]);
+
+  useEffect(() => {
+    if (!queueEnabled || !actorId) return;
+    let active = true;
+    setQueue([]); setQueueError(""); setQueueLoading(true);
+    void listCorePdvQueue({ actorId, tenantId, area }).then(
+      entries => { if (active) setQueue(entries); },
+      caught => { if (active) setQueueError(caught instanceof Error ? caught.message : "Fila indisponível."); },
+    ).finally(() => { if (active) setQueueLoading(false); });
+    return () => { active = false; };
+  }, [queueEnabled, actorId, tenantId, area, auth.state.cacheScope, queueVersion]);
+
+  useEffect(() => {
+    if (!queueEnabled || typeof BroadcastChannel === "undefined") return;
+    try {
+      const channel = new BroadcastChannel(corePdvQueueChannel);
+      channel.onmessage = () => setQueueVersion(value => value + 1);
+      return () => channel.close();
+    } catch { return; }
+  }, [queueEnabled]);
 
   useEffect(() => {
     let active = true;
@@ -94,7 +136,7 @@ function PdvContent({ tenantId }: { tenantId: string }) {
     } finally { lock.current = false; setBusy(false); }
   }
   function changeArea(value: CustomerSearchArea) {
-    setArea(value); setPayments([newPaymentDraft()]); setCashId(""); setCashRegisters([]); setCashLoading(true); setCustomers([]); setCustomer(null); setProducts([]); setCart([]); setOrders([]); setNext(null); setSelected(null); setItems([]); setNextItem(null); setNotice(""); setError("");
+    setArea(value); setAcceptServerPricing(false); setPayments([newPaymentDraft()]); setCashId(""); setCashRegisters([]); setCashLoading(true); setCustomers([]); setCustomer(null); setProducts([]); setCart([]); setOrders([]); setNext(null); setSelected(null); setItems([]); setNextItem(null); setNotice(""); setError("");
   }
   async function searchOrders(cursor?: Cursor) {
     const q = cursor ? searchedTerm : term.trim();
@@ -109,22 +151,52 @@ function PdvContent({ tenantId }: { tenantId: string }) {
     if (!afterId && order.id !== selected?.id) setPayments([newPaymentDraft()]);
     setSelected(order); setItems(previous => afterId ? [...previous, ...result.items] : result.items); setNextItem(result.next);
   }
-  async function createOrder(event: FormEvent) {
-    event.preventDefault();
-    await run(async () => {
-      if (!customer || !cart.length || !deliveryDate) throw new CorePdvError("Selecione cliente, itens e previsão de entrega.", 400, false);
-      const result = await auth.pdv(client => client.create(scope, {
+  function buildSale(prefix: "sale" | "offline"): PdvSaleRequest {
+    if (!customer || !cart.length || !deliveryDate || cart.some(row => !Number.isFinite(row.quantity) || row.quantity <= 0 || row.quantity > 999)) throw new CorePdvError("Selecione cliente, itens e previsão de entrega válidos.", 400, false);
+    return {
         clientId: customer.id, cashRegisterId: null, deliveryDate, urgent: false, urgencyPercentage: 0,
         discountAmount: 0, items: cart.map(row => ({ produto_id: row.product.id, quantidade: row.quantity,
           ...(row.color.trim() ? { cor_item: row.color.trim() } : {}), ...(row.brand.trim() ? { marca_item: row.brand.trim() } : {}),
           ...(row.damage.trim() ? { avarias: row.damage.trim() } : {}), ...(row.position.trim() ? { posicao_prateleira: row.position.trim() } : {}),
           ...(row.notes.trim() ? { observacoes: row.notes.trim() } : {}) })),
-        payment: null, idempotencyKey: `pdv:sale:${crypto.randomUUID()}`, notes: notes.trim() || null,
-      }));
+        payment: null, idempotencyKey: `pdv:${prefix}:${crypto.randomUUID()}`, notes: notes.trim() || null,
+    };
+  }
+  async function createOrder(event: FormEvent) {
+    event.preventDefault();
+    await run(async () => {
+      const result = await auth.pdv(client => client.create(scope, buildSale("sale")));
       const order = result.order as { number?: unknown; id: string };
       setCart([]); setCustomer(null); setNotes("");
       setNotice(`ROL ${typeof order.number === "string" ? order.number : order.id} lançado. Consulte o ROL antes de receber.`);
     }, true);
+  }
+  async function queueOrder() {
+    await run(async () => {
+      if (uncertain || pdvBrowserOnline() || !queueEnabled || !actorId || !permit || permit.actorId !== actorId || permit.tenantId !== tenantId || permit.area !== area || Date.now() >= permit.until || queueLoading || queueError || !acceptServerPricing) {
+        throw new Error("Fila offline indisponível; reconecte e valide novamente o acesso.");
+      }
+      await enqueueCorePdv({ actorId, tenantId, area }, buildSale("offline"));
+      setCart([]); setCustomer(null); setNotes(""); setAcceptServerPricing(false); setQueueVersion(value => value + 1);
+      setNotice("Atendimento salvo localmente como pendente. Ainda não é um ROL e não foi enviado ao servidor.");
+    });
+  }
+  async function syncQueue() {
+    await run(async () => {
+      if (!queueEnabled || !actorId || !pdvBrowserOnline() || !permit || permit.actorId !== actorId || permit.tenantId !== tenantId || permit.area !== area || Date.now() >= permit.until) throw new Error("Reconecte e valide novamente o acesso à fila.");
+      try {
+        await auth.pdv(client => client.offlineReady(scope, actorId));
+        await syncCorePdvQueue({ actorId, tenantId, area }, request => auth.pdv(client => client.offlineCreate(scope, actorId, request)));
+        setNotice("Fila consultada no servidor. Confira os registros confirmados e aqueles que precisam de revisão.");
+      } finally { setQueueVersion(value => value + 1); }
+    });
+  }
+  async function removeConfirmed(id: string) {
+    await run(async () => {
+      if (!actorId) throw new Error("Sessão indisponível.");
+      await removeConfirmedCorePdv({ actorId, tenantId, area }, id);
+      setQueueVersion(value => value + 1);
+    });
   }
   async function pay(event: FormEvent) {
     event.preventDefault();
@@ -140,7 +212,7 @@ function PdvContent({ tenantId }: { tenantId: string }) {
   return <main className="pdv-app-shell mx-auto max-w-5xl space-y-5 p-5 text-foreground">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-bold">PDV — DEV</h1><p className="text-sm text-muted-foreground">Atendimento pela API própria, sujeito às permissões e à disponibilidade do ambiente.</p></div><div className="flex gap-2"><Button asChild variant="outline"><Link to="/pdv/clientes/busca">Clientes</Link></Button>{coreStockEnabled() && <Button asChild variant="outline"><Link to={area === "industrial" ? "/pdv/industrial/estoque" : "/pdv/domestico/estoque"}>Estoque</Link></Button>}<Button variant="outline" disabled={busy || auth.busy} onClick={() => void run(auth.logout)}>Sair</Button></div></header>
     <label className="block max-w-xs text-sm font-medium">Operação<select className={field} value={area} disabled={busy} onChange={event => changeArea(event.target.value as CustomerSearchArea)}><option value="residencial">Residencial</option><option value="industrial">Industrial</option></select></label>
-    {!browserOnline && <p role="status" className="rounded border border-amber-600 p-3">Sem conexão detectada. Lançamento, pagamento e baixa estão bloqueados e não serão enfileirados. Reconecte para consultar os dados pela API.</p>}
+    {!browserOnline && <p role="status" className="rounded border border-amber-600 p-3">Sem conexão detectada. Pagamentos e baixas estão bloqueados. Se a fila estiver autorizada, o atendimento pode ser salvo como pendente, sem criar um ROL.</p>}
     {error && <p role="alert" className="rounded border border-destructive p-3 text-destructive">{error}</p>}
     {notice && <p role="status" className="rounded border p-3">{notice}</p>}
     {uncertain && <div role="alert" className="space-y-2 rounded border border-amber-600 p-3"><p>O resultado de uma escrita é incerto ou já foi registrado. Novas escritas estão bloqueadas. Consulte o ROL e o caixa por fonte confiável antes de continuar; não repita o lançamento automaticamente.</p><label className="block"><input type="checkbox" checked={reconciled} onChange={event => setReconciled(event.target.checked)} /> Conferi o resultado do atendimento e do caixa.</label><Button variant="outline" disabled={!reconciled || busy || !browserOnline} onClick={() => { if (!pdvBrowserOnline()) { setBrowserOnline(false); return; } if (setPending(false)) { setUncertain(false); setReconciled(false); } }}>Liberar após conferência</Button></div>}
@@ -154,8 +226,23 @@ function PdvContent({ tenantId }: { tenantId: string }) {
     </section>
     <section className="space-y-3 rounded-lg border p-4"><h2 className="text-lg font-bold">Novo lançamento</h2><p className="text-sm text-muted-foreground">Busca no catálogo autorizado; preços e totais são calculados pelo servidor. Lançamento no balcão sem pagamento inicial.</p><div className="pdv-customer-search"><div className="flex gap-2"><PdvCustomerSearchField value={customerTerm} onValueChange={value => { customerTermRef.current = value; setCustomerTerm(value); setCustomer(null); setCustomers([]); }} /><Button type="button" variant="outline" disabled={busy || !customerTerm.trim()} onClick={() => void run(async () => { const query = customerTerm.trim(); const result = await auth.search({ ...scope, term: query }); if (customerTermRef.current.trim() === query) setCustomers(result.items); })}>Buscar cliente</Button></div>{customers.length > 0 && <div className="pdv-customer-result-list"><PdvCustomerResultRows clients={customers} onSelect={id => { setCustomer(customers.find(c => c.id === id) || null); setCustomers([]); }} /></div>}</div>{customer && <p>Cliente selecionado: <strong>{customer.nome_fantasia || customer.razao_social}</strong></p>}
       <div className="flex gap-2"><Input disabled={busy} value={productTerm} onChange={event => { setProductTerm(event.target.value); setProducts([]); setMoreProducts(false); }} maxLength={80} placeholder="Produto ou serviço" /><Button type="button" variant="outline" disabled={busy || !productTerm.trim()} onClick={() => void run(async () => { const result = await auth.pdv(client => client.products(scope, productTerm.trim())); setProducts(result.items); setMoreProducts(result.hasMore); })}>Buscar item</Button></div><div className="space-y-1">{products.map(product => <button type="button" key={product.id} className="block w-full rounded border p-2 text-left hover:bg-muted" disabled={busy} onClick={() => { setCart(previous => previous.some(x => x.product.id === product.id) ? previous : [...previous, newCartRow(product)]); setProducts([]); }}>{product.nome} {product.codigo ? `· ${product.codigo}` : ""}</button>)}</div>{moreProducts && <p className="text-sm">Mais resultados disponíveis: refine a busca.</p>}
-      <form className="space-y-3" onSubmit={event => void createOrder(event)}>{cart.map(row => <CorePdvCartItem key={row.product.id} row={row} disabled={busy || uncertain || !browserOnline} onChange={updated => setCart(previous => previous.map(item => item.product.id === row.product.id ? updated : item))} onRemove={() => setCart(previous => previous.filter(item => item.product.id !== row.product.id))} />)}<label className="block max-w-xs">Previsão de entrega<Input type="date" value={deliveryDate} onChange={event => setDeliveryDate(event.target.value)} required /></label><label className="block">Observações<Input value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} /></label><Button disabled={busy || uncertain || !browserOnline || !customer || !cart.length || cart.some(x => !Number.isFinite(x.quantity) || x.quantity <= 0 || x.quantity > 999)}>Lançar ROL</Button></form>
+      <form className="space-y-3" onSubmit={event => void createOrder(event)}>{cart.map(row => <CorePdvCartItem key={row.product.id} row={row} disabled={busy || uncertain || (!browserOnline && !validOfflinePermit)} onChange={updated => setCart(previous => previous.map(item => item.product.id === row.product.id ? updated : item))} onRemove={() => setCart(previous => previous.filter(item => item.product.id !== row.product.id))} />)}<label className="block max-w-xs">Previsão de entrega<Input type="date" value={deliveryDate} onChange={event => setDeliveryDate(event.target.value)} required /></label><label className="block">Observações<Input value={notes} onChange={event => setNotes(event.target.value)} maxLength={500} /></label>{queueEnabled && !browserOnline && <label className="block text-sm"><input type="checkbox" checked={acceptServerPricing} onChange={event => setAcceptServerPricing(event.target.checked)} /> Entendo que o atendimento é apenas pendente e que preços e capacidade serão calculados pelo servidor na sincronização.</label>}<div className="flex flex-wrap gap-2"><Button disabled={busy || uncertain || !browserOnline || !customer || !cart.length || cart.some(x => !Number.isFinite(x.quantity) || x.quantity <= 0 || x.quantity > 999)}>Lançar ROL</Button>{queueEnabled && !browserOnline && <Button type="button" variant="outline" disabled={busy || uncertain || !actorId || queueLoading || !!queueError || !permit || permit.actorId !== actorId || permit.tenantId !== tenantId || permit.area !== area || Date.now() >= permit.until || !acceptServerPricing || !customer || !cart.length || !deliveryDate} onClick={() => void queueOrder()}>Salvar atendimento pendente</Button>}</div></form>
     </section>
+    {queueEnabled && <section className="space-y-3 rounded-lg border p-4" aria-labelledby="queue-title">
+      <h2 id="queue-title" className="text-lg font-bold">Fila de atendimentos</h2>
+      <p className="text-sm text-muted-foreground">Atendimentos pendentes não são ROLs. A sincronização exige sessão e permissões válidas; o servidor aplica preços, capacidade e regras vigentes no momento do envio.</p>
+      {queueLoading && <p>Carregando fila…</p>}
+      {queueError && <p role="alert" className="text-destructive">{queueError}</p>}
+      {!queueLoading && !queueError && !queue.length && <p>Nenhum atendimento nesta fila.</p>}
+      <ul className="space-y-2">{queue.map(item => <li key={item.id} className="rounded border p-2 text-sm">
+        {new Date(item.createdAt).toLocaleString("pt-BR")} — {item.state === "pending" ? "Pendente de envio" : item.state === "review" ? "Requer revisão" : `Confirmado: ROL ${item.orderNumber || item.orderId}${item.orderTotal === undefined ? "" : ` · ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(item.orderTotal)}`}${item.reconciled ? " · reconciliado" : ""}`}
+        {item.message && <span> — {item.message}</span>}
+        {item.state === "confirmed" && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void removeConfirmed(item.id)}>Remover registro local confirmado</Button>}
+      </li>)}</ul>
+      <Button type="button" variant="outline" disabled={busy || uncertain || !browserOnline || !actorId || queueLoading || !!queueError || !queue.some(item => item.state === "pending") || !permit || permit.actorId !== actorId || permit.tenantId !== tenantId || permit.area !== area || Date.now() >= permit.until} onClick={() => void syncQueue()}>Sincronizar até 5 pendentes</Button>
+      <div className="flex flex-wrap gap-2"><Button type="button" variant="ghost" disabled={busy || queueLoading} onClick={() => setQueueVersion(value => value + 1)}>Atualizar fila</Button><Button type="button" variant="ghost" disabled={busy || !browserOnline} onClick={() => setPermitVersion(value => value + 1)}>Validar acesso à fila</Button></div>
+      {!validOfflinePermit && <p className="text-sm text-muted-foreground">Fila indisponível até validar a sessão, as permissões e o servidor DEV.</p>}
+    </section>}
   </main>;
 }
 

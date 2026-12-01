@@ -3,6 +3,7 @@ SELECT set_config('anjolav.replay_admin_guard','LOCAL_DESCARTAVEL_REPLAY',false)
 SELECT set_config('anjolav.replay_admin_system_id', :'lab_system_id',false);
 BEGIN READ ONLY;
 SET LOCAL search_path=pg_catalog;
+SET LOCAL standard_conforming_strings=on;
 SET LOCAL lock_timeout='3s';
 SET LOCAL statement_timeout='120s';
 DO $target$

@@ -1,4 +1,5 @@
 import { ApiError } from "./auth-service.mjs";
+import { createHash } from "node:crypto";
 
 // This module uses fixed SQL and the existing transaction established by auth.
 // None of these checks grants access or releases a function from quarantine.
@@ -185,7 +186,7 @@ function scope(input) {
   return { tenantId, area: input.area };
 }
 
-export function createPdvService({ authService }) {
+export function createPdvService({ authService, offlineEnabled = false }) {
   if (typeof authService?.authenticate !== "function") throw new TypeError("authService.authenticate é obrigatório");
   async function scoped(input, { modules, tables, readOnly = false }, action) {
     const { tenantId, area } = scope(input);
@@ -219,6 +220,29 @@ export function createPdvService({ authService }) {
     if (rows.length !== 1 || rows[0].status !== "ABERTO") throw missing();
   }
   const orderTables = ["public.ordens_servico", "public.clientes"];
+  async function guardLedger(client) {
+    const { rows: [check] } = await client.query(`select
+      c.relrowsecurity and c.relforcerowsecurity and not pg_has_role(current_user,c.relowner,'MEMBER')
+      and c.relkind='r' and not has_schema_privilege(current_user,'private','CREATE')
+      and not has_table_privilege(current_user,c.oid,'DELETE')
+      and not has_table_privilege(current_user,c.oid,'TRUNCATE')
+      and not has_any_column_privilege(current_user,c.oid,'UPDATE')
+      and (select bool_and(has_column_privilege(current_user,c.oid,n,'SELECT') and has_column_privilege(current_user,c.oid,n,'INSERT'))
+        from unnest(array['idempotency_key','tenant_id','actor_id','area','fingerprint','result']::text[]) n) as safe
+      from pg_class c where c.oid=to_regclass('private.pdv_offline_operations')`);
+    if (check?.safe !== true) throw unavailable();
+  }
+  async function offlineReady(input) {
+    keys(input, ["accessToken", "tenantId", "area", "expectedActorId"]);
+    if (!offlineEnabled) throw new ApiError(503, "pdv_offline_unavailable", "Fila PDV indisponível.");
+    const expectedActorId = id(input.expectedActorId);
+    return scoped(input, { modules: ["caixa"], tables: [...orderTables, "public.produtos", "private.pdv_offline_operations"], readOnly: true }, async (ctx) => {
+      if (ctx.account.id !== expectedActorId) throw forbidden();
+      await guardDefiners(ctx.client, "create");
+      await guardLedger(ctx.client);
+      return { ready: true };
+    });
+  }
   async function openCashRegisters(input) {
     keys(input, ["accessToken", "tenantId", "area"]);
     return scoped(input, { modules: ["caixa"], tables: ["public.caixas"], readOnly: true }, async ({ client, account, tenantId, area }) => {
@@ -290,14 +314,36 @@ export function createPdvService({ authService }) {
       return { items: list, next: rows.length > 100 ? list.at(-1).id : null };
     });
   }
-  async function create(input) {
+  async function create(input, durable = false, expectedActorId = null) {
+    if (durable && !offlineEnabled) throw new ApiError(503, "pdv_offline_unavailable", "Fila PDV indisponível.");
     const sale = saleInput(input);
+    if (durable && (sale.cashRegisterId || sale.paid || sale.override)) throw failure();
     // The origin function does not lock/validate tenant ownership of these
     // references itself. Keep them closed until composite FKs are reconciled.
     if (sale.driverId || sale.vehicleId) throw new ApiError(503, "pdv_reference_unavailable", "Motorista e veículo ainda indisponíveis no PDV migrado.");
-    const tables = [...orderTables, "public.produtos", ...(sale.cashRegisterId ? ["public.caixas"] : [])];
+    const tables = [...orderTables, "public.produtos", ...(sale.cashRegisterId ? ["public.caixas"] : []), ...(durable ? ["private.pdv_offline_operations"] : [])];
     return scoped(input, { modules: ["caixa"], tables }, async (ctx) => {
       await guardDefiners(ctx.client, "create");
+      let fingerprint;
+      if (durable) {
+        if (ctx.account.id !== expectedActorId) throw forbidden();
+        await guardLedger(ctx.client);
+        // saleInput builds every field and item in a fixed order. Hash the full
+        // normalized operation, actor and scope; never trust a client digest.
+        fingerprint = createHash("sha256").update(JSON.stringify([1, ctx.tenantId, ctx.area, ctx.account.id, sale])).digest("hex");
+        // One lock across scopes prevents concurrent requests for the same key.
+        await ctx.client.query("select pg_advisory_xact_lock(hashtextextended($1::text, 0))", [sale.key]);
+        const { rows: existing } = await ctx.client.query(`select fingerprint, result from private.pdv_offline_operations
+          where idempotency_key=$1 and tenant_id=$2::uuid and actor_id=$3::uuid and area=$4`,
+        [sale.key, ctx.tenantId, ctx.account.id, ctx.area]);
+        if (existing.length > 1) throw unavailable();
+        if (existing.length === 1) {
+          if (existing[0].fingerprint !== fingerprint) throw new ApiError(409, "pdv_offline_conflict", "Chave já utilizada com outros dados.");
+          if (!existing[0].result?.order?.id) throw unavailable();
+          await order(ctx, id(existing[0].result.order.id));
+          return { ...existing[0].result, reconciled: true };
+        }
+      }
       const { rows } = await ctx.client.query(`select id from public.clientes where id=$1::uuid and tenant_id=$2::uuid
         and tenant_id=private.current_tenant_id() and ativo and private.can_access_area(classificacao)
         and (($3='industrial' and classificacao='industrial') or ($3='residencial' and classificacao in ('residencial','domestico')))`,
@@ -315,6 +361,13 @@ export function createPdvService({ authService }) {
       // repeated key represents the same complete request until fixed in DB.
       if (result.result.idempotent === true) throw new ApiError(409, "pdv_replay_review", "Chave já utilizada; consulte o ROL antes de repetir.");
       await order(ctx, id(result.result.order.id));
+      if (durable) {
+        await ctx.client.query(`insert into private.pdv_offline_operations
+          (idempotency_key, tenant_id, actor_id, area, fingerprint, result)
+          values ($1,$2::uuid,$3::uuid,$4,$5,$6::jsonb)`,
+        [sale.key, ctx.tenantId, ctx.account.id, ctx.area, fingerprint, JSON.stringify(result.result)]);
+        return { ...result.result, reconciled: false };
+      }
       return result.result;
     });
   }
@@ -368,5 +421,10 @@ export function createPdvService({ authService }) {
       return result.result;
     });
   }
-  return Object.freeze({ openCashRegisters, search, items, create, receive, close, position });
+  async function offlineCreate(input) {
+    if (!object(input)) throw failure();
+    const { expectedActorId, ...sale } = input;
+    return create(sale, true, id(expectedActorId));
+  }
+  return Object.freeze({ openCashRegisters, search, items, create: input => create(input), offlineReady, offlineCreate, receive, close, position });
 }

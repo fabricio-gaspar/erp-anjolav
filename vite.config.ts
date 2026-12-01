@@ -72,7 +72,9 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
   const coreOnly = mode === "development" && env.VITE_APP_ENV === "development" && env.VITE_DEV_AUTH_PROVIDER === "core";
   const localActivation = env.VITE_DEV_ADMIN_ACTIVATION === "core";
-  if (localActivation && (!coreOnly || command !== "serve" || isPreview)) throw new Error("Ativação administrativa exige servidor Vite local em DEV.");
+  const localRecovery = env.VITE_DEV_MANUAL_PASSWORD_RESET === "core";
+  const legacyCoreBridge = env.VITE_DEV_LEGACY_AUTH === "core";
+  if ((localActivation || localRecovery || legacyCoreBridge) && (!coreOnly || command !== "serve" || isPreview)) throw new Error("Ativação e recuperação manuais exigem servidor Vite local em DEV.");
   if (coreOnly) {
     let api: URL;
     try { api = new URL(env.VITE_CORE_API_DEV_ORIGIN || ""); }
@@ -83,7 +85,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
           api.hostname === "anjolav-erp.fabriciogasparr.chatgpt.site" || env.VITE_DEV_FRONTEND_ORIGIN !== api.origin)) {
       throw new Error("Configure uma origem DEV válida e, fora de localhost, a mesma origem HTTPS para frontend e API.");
     }
-    if (localActivation && (!local || api.protocol !== "http:")) throw new Error("Ativação administrativa exige API HTTP local.");
+    if ((localActivation || localRecovery || legacyCoreBridge) && (!local || api.protocol !== "http:")) throw new Error("Ativação e recuperação manuais exigem API HTTP local.");
     if (env.VITE_DEV_ORDER_ATTACHMENTS === "core" &&
         (env.VITE_DEV_ATTACHMENTS_HTTPS_PROXY !== "caddy-uds" ||
          env.VITE_CORE_API_DEV_ORIGIN !== "https://dev.anjolav.wfdigital.com.br" ||
@@ -94,7 +96,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
   const target = resolveSupabase(mode);
   return {
   server: {
-    host: localActivation ? "127.0.0.1" : "::",
+    host: localActivation || localRecovery || legacyCoreBridge ? "127.0.0.1" : "::",
     port: 8080,
     hmr: {
       overlay: false,
@@ -183,6 +185,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
   ],
   resolve: {
     alias: {
+      ...(legacyCoreBridge ? { "@/integrations/supabase/client": fileURLToPath(new URL("./src/dev/supabase-denied.ts", import.meta.url)) } : {}),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },

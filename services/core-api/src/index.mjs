@@ -25,7 +25,7 @@ const customers = createCustomerService({ authService: auth });
 const customerDetails = config.customerDetailsEnabled ? createCustomerDetailService({ authService: auth }) : null;
 const stock = config.stockEnabled ? createStockService({ authService: auth }) : null;
 const industrialBilling = config.industrialBillingEnabled ? createIndustrialBillingService({ authService: auth }) : null;
-const pdv = config.pdvEnabled ? createPdvService({ authService: auth }) : null;
+const pdv = config.pdvEnabled ? createPdvService({ authService: auth, offlineEnabled: config.pdvOfflineEnabled }) : null;
 const production = config.productionFlowEnabled ? createProductionService({ authService: auth }) : null;
 const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
