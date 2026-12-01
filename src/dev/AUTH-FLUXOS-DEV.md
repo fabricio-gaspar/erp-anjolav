@@ -48,3 +48,13 @@ confidencialidade, limitação de tentativas e auditoria, análise de revogaçã
 concorrência, e ensaio real de MFA, sessão/cookie, token vencido, duplicado,
 replay, link perdido e vazamento em logs. Nesta rodada não houve testes, acesso
 a dados ou banco, mensagens, publicação, alterações de MAIN ou acesso à VPS.
+
+A navegação CORE DEV também oferece `/dev/minha-senha`: exige sessão própria
+ativa e senha atual, aplica as regras da API e chama seu endpoint de alteração.
+A API revoga as sessões anteriores e emite outra; a interface confere a identidade
+do token, recarrega o contexto e renova o escopo do cache. Se a resposta ou o
+contexto não puderem ser confirmados, remove o token local e pede novo login,
+pois a alteração pode já ter ocorrido. A recuperação automática continua
+indisponível. O fluxo legado do Supabase e o bloqueio das telas legadas em modo
+core não foram alterados. Este código é restrito à entrada CORE DEV; não habilita
+recursos em servidores e ainda precisa de ensaio integrado com dados fictícios.

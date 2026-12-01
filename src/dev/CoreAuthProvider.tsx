@@ -11,6 +11,7 @@ import { createCoreIndustrialBillingClient } from "@/lib/coreIndustrialBillingCl
 import { createCoreProductionClient } from "@/lib/coreProductionClient";
 import { createCoreEmployeeClient } from "@/lib/coreEmployeeClient";
 import { createDevPublicAssetClient } from "./corePublicAssets";
+import { changeOwnPassword, sessionAccountId, sessionExpiry } from "./corePasswordChange";
 
 type Challenge = { token: string; factorId?: string; needsEnrollment: boolean; secret?: string; uri?: string };
 type State = { phase: "signed_out" | "challenge" | "authenticated"; context: CoreContext | null; challenge: Challenge | null; expiresAt?: number; cacheScope?: string; accountId?: string };
@@ -24,6 +25,7 @@ type CoreAuth = {
   issueAdminActivation: (targetUserId: string) => Promise<{ activationUrl: string; expiresAt: string }>;
   requestPasswordReset: (login: string) => Promise<void>;
   resetPassword: (token: string, password: string) => Promise<void>;
+  changeOwnPassword: (currentPassword: string, password: string) => Promise<void>;
   enroll: () => Promise<void>;
   verify: (code: string) => Promise<void>;
   cancelChallenge: () => void;
@@ -48,30 +50,6 @@ type CoreAuth = {
 
 const AuthContext = createContext<CoreAuth | null>(null);
 const signedOut: State = { phase: "signed_out", context: null, challenge: null };
-
-// Decode only the expiration returned by our own auth endpoint. The server
-// still verifies the JWT on every online request.
-function sessionExpiry(accessToken: string, expiresIn: number): number {
-  try {
-    const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const claims = JSON.parse(atob(payload));
-    if (!Number.isSafeInteger(claims.exp)) throw new Error("invalid exp");
-    const expiresAt = Math.min(claims.exp * 1000, Date.now() + expiresIn * 1000);
-    if (expiresAt <= Date.now()) throw new Error("expired");
-    return expiresAt;
-  } catch {
-    throw new Error("Sessão recebida inválida ou expirada.");
-  }
-}
-
-function sessionAccountId(accessToken: string): string {
-  try {
-    const payload = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const id = JSON.parse(atob(payload)).sub;
-    if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new Error();
-    return id.toLowerCase();
-  } catch { throw new Error("Identidade da sessão indisponível."); }
-}
 
 export function CoreAuthProvider({ origin, children }: { origin: string; children: ReactNode }) {
   const [clients] = useState(() => {
@@ -194,6 +172,20 @@ export function CoreAuthProvider({ origin, children }: { origin: string; childre
       }
       reset();
       accept(await clients.auth.resetPassword(token, password));
+    }),
+    changeOwnPassword: (currentPassword, password) => exclusive(async () => {
+      if (state.phase !== "authenticated" || !state.expiresAt || Date.now() >= state.expiresAt || !state.accountId) {
+        throw new Error("Entre novamente para continuar.");
+      }
+      setNotice(null);
+      try {
+        const result = await changeOwnPassword(clients.auth, state.accountId, currentPassword, password);
+        setState({ phase: "authenticated", ...result, challenge: null, cacheScope: crypto.randomUUID() });
+      } catch (error) {
+        reset();
+        setNotice("Não foi possível confirmar a alteração da senha. Entre novamente e verifique qual senha está válida.");
+        throw error;
+      }
     }),
     enroll: () => exclusive(async () => {
       const current = challengeRef.current;

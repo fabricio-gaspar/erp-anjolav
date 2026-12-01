@@ -13,6 +13,7 @@ import { CoreAuthProvider, useCoreAuth } from "./CoreAuthProvider";
 import CorePdvCustomerSearch from "./CorePdvCustomerSearch";
 import CorePdv from "./CorePdv";
 import CoreEmployeeAdmin from "./CoreEmployeeAdmin";
+import CoreChangePassword from "./CoreChangePassword";
 import CoreCustomerDirectory from "./CoreCustomerDirectory";
 import { coreAdminActivationEnabled, coreCustomerDirectoryEnabled, coreDevOrigin, coreFilesEnabled, corePdvEnabled, coreStockEnabled, coreManualRecoveryEnabled, coreProductionEnabled, coreIndustrialBillingEnabled } from "./coreDevMode";
 import { CoreForgotPassword, CorePasswordRecovery } from "./CorePasswordRecovery";
@@ -157,6 +158,7 @@ function CoreNavigation({ area, unavailable = false }: { area?: PdvArea; unavail
         <Button asChild variant="outline"><Link to="/pdv/clientes/busca">Buscar clientes no PDV</Link></Button>
       </nav>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <Button asChild variant="outline" className="w-full"><Link to="/dev/minha-senha">Alterar minha senha</Link></Button>
       <Button className="w-full" disabled={auth.busy} onClick={async () => {
         setError(null);
         try { await auth.logout(); } catch { setError("Não foi possível confirmar o encerramento da sessão no servidor."); }
@@ -180,6 +182,7 @@ export default function CoreDevApp({ activationSecret }: { activationSecret: Act
       <Route element={<CoreAuthenticatedRoutes />}>
         <Route path="/" element={<CoreRedirect to="/dev/inicio" />} />
         <Route path="/dev/inicio" element={<CoreNavigation />} />
+        <Route path="/dev/minha-senha" element={<CoreChangePassword />} />
         <Route path="/pdv" element={<CoreRedirect to="/pdv/painel" />} />
         <Route path="/pdv/painel" element={<CoreNavigation />} />
         <Route path="/pdv/clientes/busca" element={<CorePdvCustomerSearch />} />

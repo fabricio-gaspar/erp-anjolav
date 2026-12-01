@@ -130,6 +130,7 @@ export function createCoreAuthClient({ baseUrl, fetch: fetchImpl = globalThis.fe
   }
   return {
     getAccessToken: (): string | null => accessToken,
+    clearAccessToken: (): void => { accessToken = null; },
     login: (login: string, password: string) => enqueue(() => authenticate("/v1/auth/login", { login, password })),
     activate: (token: string, password: string) => enqueue(() => authenticate("/v1/auth/activate", { token, password })),
     consumeAdminActivation: (token: string, password: string) => enqueue(() => {
