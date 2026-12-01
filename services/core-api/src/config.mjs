@@ -68,6 +68,9 @@ export function loadConfig(environment = process.env) {
   const stockEnabled = boolean(environment.ANJOLAV_STOCK_ENABLED, false, "ANJOLAV_STOCK_ENABLED");
   if (stockEnabled && appEnvironment === "production") fail("O estoque em migração não está habilitado para produção.");
 
+  const industrialBillingEnabled = boolean(environment.ANJOLAV_INDUSTRIAL_BILLING_ENABLED, false, "ANJOLAV_INDUSTRIAL_BILLING_ENABLED");
+  if (industrialBillingEnabled && appEnvironment === "production") fail("O faturamento industrial em migração não está habilitado para produção.");
+
   const pdvEnabled = boolean(environment.ANJOLAV_PDV_ENABLED, false, "ANJOLAV_PDV_ENABLED");
   if (pdvEnabled && appEnvironment === "production") fail("O PDV em migração não está habilitado para produção.");
   const adminActivationEnabled = boolean(environment.ANJOLAV_ADMIN_ACTIVATION_ENABLED, false, "ANJOLAV_ADMIN_ACTIVATION_ENABLED");
@@ -75,6 +78,9 @@ export function loadConfig(environment = process.env) {
 
   const productionFlowEnabled = boolean(environment.ANJOLAV_PRODUCTION_FLOW_ENABLED, false, "ANJOLAV_PRODUCTION_FLOW_ENABLED");
   if (productionFlowEnabled && appEnvironment !== "development") fail("A API de produção da lavanderia é exclusiva de development.");
+
+  const customerDetailsEnabled = boolean(environment.ANJOLAV_CUSTOMER_DETAILS_ENABLED, false, "ANJOLAV_CUSTOMER_DETAILS_ENABLED");
+  if (customerDetailsEnabled && appEnvironment === "production") fail("Detalhes de clientes em migração não estão habilitados para produção.");
 
   const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
   if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
@@ -136,6 +142,8 @@ export function loadConfig(environment = process.env) {
     adminActivationEnabled,
     adminActivationPage,
     catalogReadEnabled,
+    customerDetailsEnabled,
+    industrialBillingEnabled,
     pdvEnabled,
     stockEnabled,
     productionFlowEnabled,

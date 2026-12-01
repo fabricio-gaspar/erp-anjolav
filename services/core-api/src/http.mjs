@@ -146,7 +146,7 @@ function localFileRequest(request, config) {
   } catch { return false; }
 }
 
-export function createApiServer({ auth, customers, pdv = null, production = null, catalog = null, files = null, stock = null, config, pool, logger = console }) {
+export function createApiServer({ auth, customers, customerDetails = null, pdv = null, production = null, catalog = null, files = null, stock = null, industrialBilling = null, config, pool, logger = console }) {
   const loginRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const mfaRate = createRateLimiter({ max: 8, windowMs: 15 * 60 * 1_000 });
   const adminActivationRate = createRateLimiter({ max: 12, windowMs: 15 * 60 * 1_000 });
@@ -227,6 +227,15 @@ export function createApiServer({ auth, customers, pdv = null, production = null
           term: payload.term,
         });
         json(response, 200, { data: result });
+      } else if (["POST /v1/customers/get", "POST /v1/customers/addresses"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!customerDetails) throw new ApiError(503, "customer_details_unavailable", "Consulta de cliente indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        if (Object.keys(payload).some((name) => !["tenantId", "area", "customerId"].includes(name))) {
+          throw new ApiError(400, "invalid_request", "Referência do cliente inválida.");
+        }
+        const handler = key === "POST /v1/customers/get" ? customerDetails.get : customerDetails.addresses;
+        json(response, 200, { data: await handler({ ...payload, accessToken }) });
       } else if (["POST /v1/pdv/cash-registers/open", "POST /v1/pdv/orders/search", "POST /v1/pdv/orders/items", "POST /v1/pdv/orders/create",
         "POST /v1/pdv/orders/receive", "POST /v1/pdv/orders/close", "POST /v1/pdv/orders/position"].includes(key)) {
         const accessToken = bearer(request);
@@ -240,6 +249,19 @@ export function createApiServer({ auth, customers, pdv = null, production = null
           "POST /v1/pdv/orders/receive": pdv.receive,
           "POST /v1/pdv/orders/close": pdv.close,
           "POST /v1/pdv/orders/position": pdv.position,
+        };
+        json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
+      } else if (["POST /v1/industrial-billing/clients", "POST /v1/industrial-billing/rolls", "POST /v1/industrial-billing/invoices",
+        "POST /v1/industrial-billing/issue", "POST /v1/industrial-billing/receive"].includes(key)) {
+        const accessToken = bearer(request);
+        if (!industrialBilling) throw new ApiError(503, "industrial_billing_unavailable", "Faturamento industrial indisponível.");
+        const payload = await body(request, config.requestBodyLimitBytes);
+        const handlers = {
+          "POST /v1/industrial-billing/clients": industrialBilling.clients,
+          "POST /v1/industrial-billing/rolls": industrialBilling.rolls,
+          "POST /v1/industrial-billing/invoices": industrialBilling.invoices,
+          "POST /v1/industrial-billing/issue": industrialBilling.issue,
+          "POST /v1/industrial-billing/receive": industrialBilling.settle,
         };
         json(response, 200, { data: await handlers[key]({ ...payload, accessToken }) });
       } else if (["POST /v1/production/orders", "POST /v1/production/items", "POST /v1/production/batches", "POST /v1/production/stages", "POST /v1/production/advance", "POST /v1/production/position"].includes(key)) {
@@ -357,7 +379,7 @@ export function createApiServer({ auth, customers, pdv = null, production = null
       if (!known) {
         const route = routeKey(request, url);
         // Filesystem/database errors may contain private object references.
-        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
+        logger.error?.("api_request_error", (route === "POST /v1/files/read" || route === "POST /v1/order-attachments/list" || route.startsWith("POST /v1/pdv/") || route.startsWith("POST /v1/industrial-billing/") || route === "POST /v1/customers/get" || route === "POST /v1/customers/addresses" || route.startsWith("POST /v1/production/") || route.startsWith("POST /v1/stock/") || route === "POST /v1/admin/activation-links" || route === "POST /v1/auth/admin-activation/consume")
           ? { requestId, route, code: error?.code }
           : { requestId, route, code: error?.code, message: error?.message });
       }
