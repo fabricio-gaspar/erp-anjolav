@@ -12,6 +12,7 @@ import { createProductionService } from "./production-service.mjs";
 import { createCustomerDetailService } from "./customer-detail-service.mjs";
 import { createCustomerWriteService } from "./customer-write-service.mjs";
 import { createCustomerService } from "./customer-service.mjs";
+import { createAgendaService } from "./agenda-service.mjs";
 import { createCatalogService } from "./catalog-service.mjs";
 import { createFileService } from "./file-service.mjs";
 import { createDevAttachmentService } from "./dev-attachment-service.mjs";
@@ -32,6 +33,7 @@ const industrialBilling = config.industrialBillingEnabled ? createIndustrialBill
 const pdv = config.pdvEnabled ? createPdvService({ authService: auth, offlineEnabled: config.pdvOfflineEnabled, financialReadsEnabled: config.pdvFinancialReadsEnabled }) : null;
 const employees = config.employeeManageEnabled ? createEmployeeService({ authService: auth }) : null;
 const production = config.productionFlowEnabled ? createProductionService({ authService: auth }) : null;
+const agenda = config.agendaReadEnabled ? createAgendaService({ authService: auth }) : null;
 const catalog = config.catalogReadEnabled ? createCatalogService({ authService: auth }) : null;
 // Fail startup if an explicitly enabled private store is unsafe or unavailable.
 const files = config.privateFilesEnabled
@@ -45,7 +47,7 @@ const publicAssets = config.publicAssetsEnabled ? createPublicAssetService({ aut
   catalog: await loadPublicAssetCatalog(config.publicAssetsManifest),
   objectStore: await createReadOnlyObjectStore({ directory: config.publicAssetsDirectory, maxObjectBytes: 2*1024*1024 }),
   legacyOrigin: config.publicAssetsLegacyOrigin }) : null;
-const server = createApiServer({ auth, customers, customerDetails, customerWrites, pdv, production, catalog, files, stock, industrialBilling, devAttachments, employees, publicAssets, config, pool });
+const server = createApiServer({ auth, customers, customerDetails, customerWrites, pdv, production, catalog, agenda, files, stock, industrialBilling, devAttachments, employees, publicAssets, config, pool });
 
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;

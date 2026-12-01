@@ -1,0 +1,13 @@
+# Consulta de eventos da agenda na API própria — preparação DEV
+
+Este incremento prepara `POST /v1/agenda/events/list` para consultar eventos do PostgreSQL sem chamar a API Supabase. O corpo aceita `tenantId`, `start`, `end` (`YYYY-MM-DD`), `incompleteOnly` (opcional), `page` (opcional, padrão 1) e `size` (opcional, padrão 50, máximo 100). A diferença entre as datas é limitada a 366 dias. A resposta contém `items`, `page` e `hasMore`; a ordem é data, horário (nulos por último) e ID. Para eventos de hoje, use a mesma data no início e fim e `incompleteOnly: true`. O token de acesso da API própria deve ser enviado no cabeçalho Bearer.
+
+A funcionalidade está desligada por padrão. `ANJOLAV_AGENDA_READ_ENABLED=true` somente é aceito com `ANJOLAV_APP_ENV=development`; a consulta ainda exige nome do banco no formato `anjolav_acl_clone_*`. O nome é uma proteção adicional, não prova que o banco seja isolado. Nenhuma flag foi ativada em servidor. O código executa a leitura na transação e com a identidade definidas pela autenticação própria, verifica o contexto, RLS ativa, usuário, empresa ativa e acesso ao módulo `agenda`, e repete as condições de empresa, usuário e módulo no SQL. A tabela não possui coluna de área; suas políticas precisam ser auditadas antes de concluir que as regras legadas estão preservadas.
+
+## Limitações e passos antes de homologar
+
+- Trata-se de uma fatia de leitura da agenda, não da migração completa. A interface atual ainda chama Supabase para consultas e para criar, editar, concluir e excluir eventos; não foi redirecionada. A nova rota exige explicitamente o módulo `agenda`, e a equivalência com o acesso legado do painel inicial ainda não foi comprovada.
+- A rota é paginada e exige período, enquanto o hook legado também permite buscar todos os eventos. O futuro cliente deve percorrer as páginas sem truncar resultados e preservar a apresentação e o filtro local de data.
+- Não foi aplicado grant, policy ou migração. Antes de habilitar, auditar em banco comprovadamente isolado as policies RLS de `eventos_agenda`, seus papéis e dependências transitivas de contexto, e provisionar apenas privilégios necessários. RLS ativa, nome do banco e verificações no código não comprovam a correção das policies.
+- Os testes locais usam objetos simulados para o PostgreSQL; não foi executada consulta em banco real. Validar com duas empresas fictícias, permissões positivas e negativas, horários nulos, paginação, limites e equivalência com o legado antes de ligar o cliente. Também revisar índices e plano de execução com volume representativo.
+- Escritas e seus triggers, concorrência e autorização precisam de auditoria e testes separados. Não habilitar esta fatia para operação real ou produção.

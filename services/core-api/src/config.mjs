@@ -90,6 +90,9 @@ export function loadConfig(environment = process.env) {
   const customerWriteEnabled = boolean(environment.ANJOLAV_CUSTOMER_WRITE_ENABLED, false, "ANJOLAV_CUSTOMER_WRITE_ENABLED");
   if (customerWriteEnabled && appEnvironment !== "development") fail("Escrita de clientes é exclusiva de development.");
 
+  const agendaReadEnabled = boolean(environment.ANJOLAV_AGENDA_READ_ENABLED, false, "ANJOLAV_AGENDA_READ_ENABLED");
+  if (agendaReadEnabled && appEnvironment !== "development") fail("A consulta própria da agenda exige development.");
+
   const catalogReadEnabled = boolean(environment.ANJOLAV_CATALOG_READ_ENABLED, false, "ANJOLAV_CATALOG_READ_ENABLED");
   if (catalogReadEnabled && appEnvironment === "production") fail("O catálogo em migração não está habilitado para produção.");
 
@@ -179,6 +182,7 @@ export function loadConfig(environment = process.env) {
     appOrigin,
     adminActivationEnabled,
     adminActivationPage,
+    agendaReadEnabled,
     catalogReadEnabled,
     customerDetailsEnabled,
     customerWriteEnabled,
